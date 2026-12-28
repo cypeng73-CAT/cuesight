@@ -246,3 +246,126 @@ export function buildStrokeReportDataUrl({ report, clipTitle = '侧面出杆测�
   const dataUrl = canvas.toDataURL('image/png');
   return { dataUrl, filename };
 }
+
+/**
+ * Renders a 1080x1480 PNG shareable/saveable Training Plan Card for players to keep on their phone at the pool hall.
+ */
+export function buildTrainingPlanDataUrl({ plan, report, clipTitle = '我的动作样本' }) {
+  if (!plan || !report) return null;
+
+  const W = 1080;
+  const H = 1480;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#0e1317';
+  ctx.fillRect(0, 0, W, H);
+
+  // Header
+  ctx.fillStyle = '#151d24';
+  roundRect(ctx, 42, 36, W - 84, 138, 16);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220, 235, 245, 0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#eef4f8';
+  ctx.font = '700 33px "Noto Sans SC", system-ui, sans-serif';
+  ctx.fillText('CueSight 专属台球周期训练课表', 72, 92);
+
+  ctx.fillStyle = '#5ae0b5';
+  ctx.font = '500 20px "Noto Sans SC", system-ui, sans-serif';
+  ctx.fillText(
+    `${plan.profileSummary.gameLabel} · ${plan.profileSummary.levelLabel} · ${plan.profileSummary.scheduleLabel}`,
+    72,
+    134
+  );
+
+  ctx.fillStyle = '#f0b440';
+  ctx.font = '700 36px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`基线 ${report.overallScore}分`, W - 72, 106);
+  ctx.fillStyle = '#8b9cad';
+  ctx.font = '400 17px "Noto Sans SC", sans-serif';
+  ctx.fillText(`样本: ${clipTitle.slice(0, 12)}`, W - 72, 138);
+  ctx.textAlign = 'left';
+
+  // Root-cause Diagnosis Box
+  let y = 198;
+  ctx.fillStyle = '#141b21';
+  roundRect(ctx, 42, y, W - 84, 196, 16);
+  ctx.fill();
+
+  ctx.fillStyle = '#f0b440';
+  ctx.font = '700 22px "Noto Sans SC", sans-serif';
+  ctx.fillText('教练会诊与痛点破案', 70, y + 40);
+
+  ctx.fillStyle = '#c8d6e2';
+  ctx.font = '400 18px "Noto Sans SC", sans-serif';
+  let ty = wrapText(ctx, plan.calibrationNote, 70, y + 74, W - 140, 26);
+  if (plan.rootCauseInsights[0]) {
+    ctx.fillStyle = '#9fd8c4';
+    wrapText(ctx, plan.rootCauseInsights[0], 70, ty + 8, W - 140, 25);
+  }
+
+  // Single-Session Timed Curriculum (3 blocks)
+  y = 418;
+  ctx.fillStyle = '#eef4f8';
+  ctx.font = '700 24px "Noto Sans SC", sans-serif';
+  ctx.fillText(`单次练球标准课表（共 ${plan.profileSummary.minutesPerSession} 分钟）`, 48, y);
+  y += 20;
+
+  plan.sessionBlocks.forEach((blk) => {
+    ctx.fillStyle = '#141b21';
+    roundRect(ctx, 42, y, W - 84, 212, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(220, 235, 245, 0.08)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#35b890';
+    ctx.font = '700 19px "Noto Sans SC", sans-serif';
+    ctx.fillText(`${blk.phase}  [${blk.durationMin} 分钟]`, 68, y + 36);
+
+    ctx.fillStyle = '#eef4f8';
+    ctx.font = '700 22px "Noto Sans SC", sans-serif';
+    ctx.fillText(blk.title, 68, y + 68);
+
+    ctx.fillStyle = '#9fb0c1';
+    ctx.font = '400 17px "Noto Sans SC", sans-serif';
+    let cy = wrapText(ctx, `练法：${blk.execution}`, 68, y + 100, W - 136, 24);
+
+    ctx.fillStyle = '#f2c15e';
+    ctx.font = '600 17px "Noto Sans SC", sans-serif';
+    wrapText(ctx, `通关标准：${blk.passCriteria}`, 68, cy + 6, W - 136, 24);
+
+    y += 226;
+  });
+
+  // 4-Week Milestones Footer
+  ctx.fillStyle = '#141b21';
+  roundRect(ctx, 42, y + 4, W - 84, 296, 14);
+  ctx.fill();
+
+  ctx.fillStyle = '#eef4f8';
+  ctx.font = '700 22px "Noto Sans SC", sans-serif';
+  ctx.fillText('四周进阶周期目标', 68, y + 42);
+
+  let wy = y + 74;
+  plan.fourWeekRoadmap.forEach((wk) => {
+    ctx.fillStyle = '#5ae0b5';
+    ctx.font = '700 18px "Noto Sans SC", sans-serif';
+    ctx.fillText(`${wk.week} · ${wk.theme}`, 68, wy);
+    ctx.fillStyle = '#9fb0c1';
+    ctx.font = '400 16px "Noto Sans SC", sans-serif';
+    ctx.fillText(wk.checkpoint, 68, wy + 24);
+    wy += 54;
+  });
+
+  const dateStr = new Date().toLocaleDateString('zh-CN').replace(/\//g, '-');
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    filename: `CueSight-专属训练计划-${dateStr}.png`,
+  };
+}

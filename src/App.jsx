@@ -1,13 +1,23 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import VideoOverlayStage from './components/VideoOverlayStage';
 import WaveformChart from './components/WaveformChart';
 import RadarHexagon from './components/RadarHexagon';
 import { CameraGuideModal, WebcamRecorderModal } from './components/Modals';
+import { SkillAssessmentModal, TrainingPlanPanel } from './components/TrainingPlanStudio';
 import { extractVideoPoseTrack, ensurePoseLandmarker } from './engine/poseEngine';
 import { analyzeBilliardsStroke } from './engine/strokeAnalyzer';
-import { buildStrokeReportDataUrl } from './engine/reportCardExporter';
+import {
+  buildStrokeReportDataUrl,
+  buildTrainingPlanDataUrl,
+} from './engine/reportCardExporter';
+import {
+  DEFAULT_PLAYER_PROFILE,
+  generateTrainingPlan,
+} from './engine/trainingPlanGenerator';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
+const PROFILE_STORAGE_KEY = 'cuesight_player_profile_v1';
+const CHECKS_STORAGE_KEY = 'cuesight_drill_checks_v1';
 
 const DEMO_CLIPS = [
   {
@@ -70,7 +80,56 @@ export default function App() {
 
   const [guideOpen, setGuideOpen] = useState(false);
   const [webcamOpen, setWebcamOpen] = useState(false);
+  const [assessmentOpen, setAssessmentOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState('diagnostics'); // 'diagnostics' | 'plan'
   const [exportPreview, setExportPreview] = useState(null); // { dataUrl, filename }
+
+  const [playerProfile, setPlayerProfile] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
+      return saved ? { ...DEFAULT_PLAYER_PROFILE, ...JSON.parse(saved) } : DEFAULT_PLAYER_PROFILE;
+    } catch {
+      return DEFAULT_PLAYER_PROFILE;
+    }
+  });
+
+  const [checkedDrills, setCheckedDrills] = useState(() => {
+    try {
+      const saved = localStorage.getItem(CHECKS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const trainingPlan = useMemo(
+    () => generateTrainingPlan(report, playerProfile),
+    [report, playerProfile]
+  );
+
+  const handleSaveProfile = (nextProfile) => {
+    setPlayerProfile(nextProfile);
+    setCheckedDrills({});
+    setInspectorTab('plan');
+    try {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(nextProfile));
+      localStorage.removeItem(CHECKS_STORAGE_KEY);
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleToggleDrillCheck = (idx) => {
+    setCheckedDrills((prev) => {
+      const next = { ...prev, [idx]: !prev[idx] };
+      try {
+        localStorage.setItem(CHECKS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   // Pre-warm MediaPipe PoseLandmarker WASM in the background so user uploads analyze immediately
   useEffect(() => {
@@ -119,7 +178,13 @@ export default function App() {
   }, []);
 
   const runLiveMediaPipeAnalysis = useCallback(
-    async ({ customStart, customEnd, customLock, customHand } = {}) => {
+    async ({
+      customStart,
+      customEnd,
+      customLock,
+      customHand,
+      promptAssessmentOnFinish = false,
+    } = {}) => {
       const vid = stageRef.current?.getVideoElement();
       if (!vid || !vid.duration) return;
 
@@ -162,6 +227,9 @@ export default function App() {
 
         // Jump right to impact frame after analysis so the user immediately sees the key posture readout
         seekTo(result.phases.impact.time, true);
+        if (promptAssessmentOnFinish) {
+          setAssessmentOpen(true);
+        }
       } catch (err) {
         if (err?.name === 'AbortError') return;
         setAnalyzingState({ active: false, progress: 0, label: '', detail: '' });
@@ -207,7 +275,11 @@ export default function App() {
     if (activeSourceId !== 'user') {
       loadBuiltInDemoReport(activeSourceId, preferredHand);
     } else {
-      runLiveMediaPipeAnalysis({ customStart: 0, customEnd: defaultEnd });
+      runLiveMediaPipeAnalysis({
+        customStart: 0,
+        customEnd: defaultEnd,
+        promptAssessmentOnFinish: true,
+      });
     }
   };
 
@@ -296,6 +368,16 @@ export default function App() {
     if (res) setExportPreview(res);
   };
 
+  const handleExportPlanPng = () => {
+    if (!trainingPlan || !report) return;
+    const res = buildTrainingPlanDataUrl({
+      plan: trainingPlan,
+      report,
+      clipTitle: currentClipTitle,
+    });
+    if (res) setExportPreview(res);
+  };
+
   const activePhaseKey = (() => {
     if (!report) return null;
     for (const key of ['address', 'backswing', 'impact', 'follow']) {
@@ -326,7 +408,7 @@ export default function App() {
           <div className="brand-title-wrap">
             <h1>CueSight 杆感实验室</h1>
             <p className="brand-subtitle">
-              浏览器本地 AI 骨骼追踪 · 侧面出杆动作与发力生物力学诊断
+              浏览器本地 AI 骨骼追踪 · 侧面出杆诊断与个性化训练计划定制
             </p>
           </div>
         </div>
@@ -349,6 +431,14 @@ export default function App() {
             上传练球视频
           </button>
           <button
+            id="btn-open-assessment"
+            type="button"
+            className="btn btn-brass"
+            onClick={() => setAssessmentOpen(true)}
+          >
+            定制训练计划
+          </button>
+          <button
             id="btn-record-camera"
             type="button"
             className="btn"
@@ -367,11 +457,11 @@ export default function App() {
           <button
             id="btn-export-png"
             type="button"
-            className="btn btn-brass"
+            className="btn"
             disabled={!report}
             onClick={handleExportPng}
           >
-            导出诊断战报
+            导出战报图
           </button>
         </div>
       </header>
@@ -746,61 +836,114 @@ export default function App() {
                 </div>
               </section>
 
-              <section className="panel coaching-panel">
-                <h2 className="section-heading">
-                  <span>AI 教练诊断与专项训练处方</span>
-                  <span style={{ fontSize: '0.74rem', fontWeight: 500, color: 'var(--text-muted)' }}>
-                    按扣分权重排序
-                  </span>
-                </h2>
+              {/* Segmented Tab Switcher: Diagnostics vs Personalized Training Plan */}
+              <div className="inspector-tabs-bar" role="tablist" aria-label="诊断与训练计划切换">
+                <button
+                  id="tab-view-diagnostics"
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === 'diagnostics'}
+                  className={`inspector-tab-btn ${inspectorTab === 'diagnostics' ? 'active' : ''}`}
+                  onClick={() => setInspectorTab('diagnostics')}
+                >
+                  AI 动作诊断处方
+                </button>
+                <button
+                  id="tab-view-plan"
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === 'plan'}
+                  className={`inspector-tab-btn ${inspectorTab === 'plan' ? 'active' : ''}`}
+                  onClick={() => setInspectorTab('plan')}
+                >
+                  专属周期训练计划
+                </button>
+              </div>
 
-                <div className="diag-list">
-                  {report.diagnostics.map((d) => (
-                    <article key={d.id} className="diag-item">
-                      <div className="diag-item-top">
-                        <div className="diag-title-row">
-                          <span
-                            className={`sev-tag ${
-                              d.severity === 'high'
-                                ? 'sev-high'
+              {inspectorTab === 'diagnostics' ? (
+                <section className="panel coaching-panel">
+                  <h2 className="section-heading">
+                    <span>AI 教练诊断与即时纠偏动作</span>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+                      按扣分权重排序
+                    </span>
+                  </h2>
+
+                  <div className="diag-list">
+                    {report.diagnostics.map((d) => (
+                      <article key={d.id} className="diag-item">
+                        <div className="diag-item-top">
+                          <div className="diag-title-row">
+                            <span
+                              className={`sev-tag ${
+                                d.severity === 'high'
+                                  ? 'sev-high'
+                                  : d.severity === 'medium'
+                                  ? 'sev-medium'
+                                  : 'sev-good'
+                              }`}
+                            >
+                              {d.severity === 'high'
+                                ? '重点纠正'
                                 : d.severity === 'medium'
-                                ? 'sev-medium'
-                                : 'sev-good'
-                            }`}
-                          >
-                            {d.severity === 'high'
-                              ? '重点纠正'
-                              : d.severity === 'medium'
-                              ? '细节优化'
-                              : '动作标杆'}
-                          </span>
-                          <span className="diag-title">{d.title}</span>
+                                ? '细节优化'
+                                : '动作标杆'}
+                            </span>
+                            <span className="diag-title">{d.title}</span>
+                          </div>
+
+                          {d.targetPhase && report.phases[d.targetPhase] && (
+                            <button
+                              id={`btn-diag-jump-${d.id}`}
+                              type="button"
+                              className="btn btn-compact"
+                              onClick={() => seekTo(report.phases[d.targetPhase].time, true)}
+                            >
+                              定格该帧
+                            </button>
+                          )}
                         </div>
 
-                        {d.targetPhase && report.phases[d.targetPhase] && (
-                          <button
-                            id={`btn-diag-jump-${d.id}`}
-                            type="button"
-                            className="btn btn-compact"
-                            onClick={() => seekTo(report.phases[d.targetPhase].time, true)}
-                          >
-                            定格该帧
-                          </button>
-                        )}
-                      </div>
+                        <p className="diag-impact">{d.impact}</p>
+                        <p className="diag-drill">{d.drill}</p>
+                      </article>
+                    ))}
+                  </div>
 
-                      <p className="diag-impact">{d.impact}</p>
-                      <p className="diag-drill">{d.drill}</p>
-                    </article>
-                  ))}
-                </div>
-              </section>
+                  <div className="plan-cta-banner">
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-primary)', fontWeight: 500 }}>
+                      结合你的实战水平与痛点，生成精确到分钟的四周球房课表
+                    </span>
+                    <button
+                      id="btn-banner-open-plan"
+                      type="button"
+                      className="btn btn-compact btn-primary"
+                      onClick={() => setAssessmentOpen(true)}
+                    >
+                      回答当前水平 · 定制训练计划
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <section className="panel coaching-panel">
+                  <h2 className="section-heading">
+                    <span>专属周期训练计划（视频数据 × 实战水平）</span>
+                  </h2>
+                  <TrainingPlanPanel
+                    plan={trainingPlan}
+                    checkedDrills={checkedDrills}
+                    onToggleDrillCheck={handleToggleDrillCheck}
+                    onOpenAssessment={() => setAssessmentOpen(true)}
+                    onExportPlanCard={handleExportPlanPng}
+                  />
+                </section>
+              )}
             </>
           ) : (
             <section className="panel coaching-panel">
               <h2 className="section-heading">等待视频分析结果</h2>
               <p style={{ color: 'var(--text-secondary)', fontSize: '0.83rem', margin: 0 }}>
-                请上传一段侧面视角的台球击球视频（建议 60fps 慢动作），或点击上方快速体验样本立即查看六维分析与慢放辅助线。
+                请上传一段侧面视角的台球击球视频（建议 60fps 慢动作），并点击“定制训练计划”填写当前水平获取专属训练方案。
               </p>
             </section>
           )}
@@ -812,6 +955,19 @@ export default function App() {
         open={webcamOpen}
         onClose={() => setWebcamOpen(false)}
         onClipRecorded={handleRecordedClip}
+      />
+      <SkillAssessmentModal
+        open={assessmentOpen}
+        onClose={() => setAssessmentOpen(false)}
+        profile={playerProfile}
+        onSaveProfile={handleSaveProfile}
+        hasUserVideo={!!userClip && activeSourceId === 'user'}
+        currentClipTitle={currentClipTitle}
+        onTriggerUpload={() => fileInputRef.current?.click()}
+        onTriggerWebcam={() => {
+          setAssessmentOpen(false);
+          setWebcamOpen(true);
+        }}
       />
 
       {exportPreview && (
