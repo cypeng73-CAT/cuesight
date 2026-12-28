@@ -1,6 +1,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function WaveformChart({ report, currentTime, onSeek }) {
+function readChartColors() {
+  const css = getComputedStyle(document.documentElement);
+  const tok = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
+  return {
+    axis: tok('--chart-axis', '#6f8294'),
+    grid: tok('--chart-grid', 'rgba(210, 225, 238, 0.14)'),
+    playhead: tok('--chart-playhead', '#f4f8fb'),
+    velocity: tok('--chart-velocity', '#35b890'),
+    velocityFill: tok('--chart-velocity-fill', 'rgba(53, 184, 144, 0.18)'),
+    axial: tok('--chart-axial', 'rgba(56, 189, 228, 0.8)'),
+    head: tok('--chart-head', '#e25b45'),
+    elbow: tok('--chart-elbow', '#f0b440'),
+    warn: tok('--chart-warn', 'rgba(226, 91, 69, 0.45)'),
+    phaseAddress: tok('--chart-phase-address', 'rgba(160, 180, 198, 0.35)'),
+    phaseBackswing: tok('--chart-phase-backswing', 'rgba(56, 189, 228, 0.6)'),
+    phaseImpact: tok('--chart-phase-impact', 'rgba(240, 180, 64, 0.85)'),
+    phaseFollow: tok('--chart-phase-follow', 'rgba(53, 184, 144, 0.65)'),
+  };
+}
+
+export default function WaveformChart({ report, currentTime, theme, onSeek }) {
   const [chartMode, setChartMode] = useState('velocity'); // 'velocity' | 'stability'
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
@@ -24,6 +44,8 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
       const wrap = wrapRef.current;
       const canvas = canvasRef.current;
       if (!wrap || !canvas || !report?.timeline?.length) return;
+
+      const C = readChartColors();
 
       const dpr = window.devicePixelRatio || 1;
       const W = wrap.clientWidth;
@@ -51,10 +73,10 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
 
       // Phase vertical reference markers
       const phaseList = [
-        { key: 'address', color: 'rgba(160, 180, 198, 0.35)', short: '架杆' },
-        { key: 'backswing', color: 'rgba(56, 189, 228, 0.6)', short: '后摆顶点' },
-        { key: 'impact', color: 'rgba(240, 180, 64, 0.85)', short: '触球' },
-        { key: 'follow', color: 'rgba(53, 184, 144, 0.65)', short: '送杆终点' },
+        { key: 'address', color: C.phaseAddress, short: '架杆' },
+        { key: 'backswing', color: C.phaseBackswing, short: '后摆顶点' },
+        { key: 'impact', color: C.phaseImpact, short: '触球' },
+        { key: 'follow', color: C.phaseFollow, short: '送杆终点' },
       ];
 
       let prevLabelX = -999;
@@ -97,14 +119,14 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
 
         // Zero speed baseline
         const zeroY = yOfV(0);
-        ctx.strokeStyle = 'rgba(210, 225, 238, 0.14)';
+        ctx.strokeStyle = C.grid;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(padL, zeroY);
         ctx.lineTo(padL + plotW, zeroY);
         ctx.stroke();
 
-        ctx.fillStyle = '#6f8294';
+        ctx.fillStyle = C.axis;
         ctx.font = '500 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'right';
         ctx.fillText(`${maxV.toFixed(1)}`, padL - 6, padT + 8);
@@ -117,7 +139,7 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
         tl.forEach((f) => ctx.lineTo(xOf(f.time), yOfV(f.velocityMS)));
         ctx.lineTo(xOf(tl[tl.length - 1].time), zeroY);
         ctx.closePath();
-        ctx.fillStyle = 'rgba(53, 184, 144, 0.18)';
+        ctx.fillStyle = C.velocityFill;
         ctx.fill();
 
         ctx.beginPath();
@@ -127,7 +149,7 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
-        ctx.strokeStyle = '#35b890';
+        ctx.strokeStyle = C.velocity;
         ctx.lineWidth = 2.2;
         ctx.stroke();
 
@@ -139,7 +161,7 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
-        ctx.strokeStyle = 'rgba(56, 189, 228, 0.8)';
+        ctx.strokeStyle = C.axial;
         ctx.lineWidth = 1.6;
         ctx.stroke();
       } else {
@@ -150,7 +172,7 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
         const yOfC = (c) => padT + plotH - ((c - minC) / (maxC - minC)) * plotH;
 
         const zeroY = yOfC(0);
-        ctx.strokeStyle = 'rgba(210, 225, 238, 0.14)';
+        ctx.strokeStyle = C.grid;
         ctx.beginPath();
         ctx.moveTo(padL, zeroY);
         ctx.lineTo(padL + plotW, zeroY);
@@ -159,14 +181,14 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
         // +1.5cm warning line
         const warnY = yOfC(1.5);
         ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = 'rgba(226, 91, 69, 0.45)';
+        ctx.strokeStyle = C.warn;
         ctx.beginPath();
         ctx.moveTo(padL, warnY);
         ctx.lineTo(padL + plotW, warnY);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = '#6f8294';
+        ctx.fillStyle = C.axis;
         ctx.font = '500 11px "JetBrains Mono", monospace';
         ctx.textAlign = 'right';
         ctx.fillText('+1.5', padL - 6, warnY + 4);
@@ -181,7 +203,7 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
-        ctx.strokeStyle = '#e25b45';
+        ctx.strokeStyle = C.head;
         ctx.lineWidth = 2.1;
         ctx.stroke();
 
@@ -193,13 +215,13 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
-        ctx.strokeStyle = '#f0b440';
+        ctx.strokeStyle = C.elbow;
         ctx.lineWidth = 2.0;
         ctx.stroke();
       }
 
       // Time ticks along bottom
-      ctx.fillStyle = '#6f8294';
+      ctx.fillStyle = C.axis;
       ctx.font = '500 11px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
       ctx.fillText(`${t0.toFixed(2)}s`, padL, H - 5);
@@ -208,14 +230,14 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
 
       // Active playhead cursor
       const curX = xOf(Math.max(t0, Math.min(t1, currentTime)));
-      ctx.strokeStyle = '#f4f8fb';
+      ctx.strokeStyle = C.playhead;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(curX, padT - 4);
       ctx.lineTo(curX, padT + plotH + 2);
       ctx.stroke();
 
-      ctx.fillStyle = '#f4f8fb';
+      ctx.fillStyle = C.playhead;
       ctx.beginPath();
       ctx.arc(curX, padT - 4, 3.5, 0, Math.PI * 2);
       ctx.fill();
@@ -224,7 +246,7 @@ export default function WaveformChart({ report, currentTime, onSeek }) {
     draw();
     window.addEventListener('resize', draw);
     return () => window.removeEventListener('resize', draw);
-  }, [report, currentTime, chartMode]);
+  }, [report, currentTime, chartMode, theme]);
 
   return (
     <div className="waveform-section">

@@ -1,18 +1,34 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#080B0E" />
     <title>CueSight 杆感实验室 — 台球出杆动作与发力生物力学分析</title>
     <meta
       name="description"
-      content="面向台球爱好者的浏览器端出杆动作分析工具：本地 MediaPipe 骨骼追踪、小臂垂直度、锁肘稳定性、抬头预警、出杆速度曲线与职业标准骨架同屏对比。"
+      content="面向台球爱好者的浏览器端出杆动作分析工具：本地 MediaPipe 骨骼追踪、小臂垂直度、锁肘稳定性、抬头预警、出杆速度曲线与职业标准骨架同屏对比，支持亮暗主题切换与自带 API Key 的 AI 助教复盘报告。"
     />
+    <script>
+      // Apply the saved theme before first paint to avoid a flash of the wrong palette.
+      (function () {
+        try {
+          var t = localStorage.getItem('cuesight.theme.v1');
+          if (t !== 'light' && t !== 'dark') {
+            t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          }
+          document.documentElement.setAttribute('data-theme', t);
+          document.documentElement.style.colorScheme = t;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', t === 'light' ? '#F2F4F6' : '#080B0E');
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
   </head>

@@ -26,6 +26,7 @@ export default function RadarHexagon({ radar = [] }) {
 
   return (
     <svg
+      className="radar-svg"
       width={size}
       height={size}
       viewBox={`0 0 ${size} ${size}`}
@@ -34,9 +35,9 @@ export default function RadarHexagon({ radar = [] }) {
       {[0.35, 0.68, 1.0].map((ring) => (
         <polygon
           key={ring}
+          className="radar-grid"
           points={polyString(radar.map(() => ring))}
           fill="none"
-          stroke="rgba(210, 226, 240, 0.13)"
           strokeWidth="1"
         />
       ))}
@@ -46,11 +47,11 @@ export default function RadarHexagon({ radar = [] }) {
         return (
           <line
             key={item.key}
+            className="radar-spoke"
             x1={cx}
             y1={cy}
             x2={end.x}
             y2={end.y}
-            stroke="rgba(210, 226, 240, 0.1)"
             strokeWidth="1"
           />
         );
@@ -58,18 +59,17 @@ export default function RadarHexagon({ radar = [] }) {
 
       {/* Pro 90-point benchmark ring */}
       <polygon
+        className="radar-bench"
         points={polyString(radar.map(() => 0.9))}
         fill="none"
-        stroke="rgba(240, 180, 64, 0.45)"
         strokeWidth="1.2"
         strokeDasharray="3 3"
       />
 
       {/* User score polygon */}
       <polygon
+        className="radar-area"
         points={polyString(radar.map((d) => Math.max(0.15, d.score / 100)))}
-        fill="rgba(53, 184, 144, 0.24)"
-        stroke="#35b890"
         strokeWidth="2"
       />
 
@@ -78,15 +78,8 @@ export default function RadarHexagon({ radar = [] }) {
         const lbl = pointAt(i, 1.32);
         return (
           <g key={item.key}>
-            <circle cx={pt.x} cy={pt.y} r="3" fill="#46d4a8" />
-            <text
-              x={lbl.x}
-              y={lbl.y + 4}
-              textAnchor="middle"
-              fill="#c5d4e2"
-              fontSize="11"
-              fontWeight="600"
-            >
+            <circle className="radar-dot" cx={pt.x} cy={pt.y} r="3" />
+            <text className="radar-label" x={lbl.x} y={lbl.y + 4} textAnchor="middle" fontSize="11" fontWeight="600">
               {item.label}
             </text>
           </g>

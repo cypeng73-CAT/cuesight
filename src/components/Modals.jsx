@@ -14,10 +14,10 @@ export function CameraGuideModal({ open, onClose }) {
         </div>
 
         <svg
+          className="guide-diagram"
           viewBox="0 0 560 190"
           style={{
             width: '100%',
-            background: 'hsl(204, 19%, 8%)',
             borderRadius: '10px',
             border: '1px solid var(--line-subtle)',
           }}
@@ -47,10 +47,10 @@ export function CameraGuideModal({ open, onClose }) {
           <line x1="49" y1="110" x2="62" y2="176" stroke="#5f7387" strokeWidth="2" />
           <line x1="64" y1="91" x2="172" y2="91" stroke="rgba(56, 189, 228, 0.55)" strokeDasharray="4 4" strokeWidth="1.5" />
 
-          <text x="26" y="56" fill="#38bde4" fontSize="12" fontWeight="600">
+          <text x="26" y="56" fill="var(--diagram-cyan-text)" fontSize="12" fontWeight="600">
             手机侧方正对持杆手 (距人 1.5~2.2m)
           </text>
-          <text x="164" y="38" fill="#f0b440" fontSize="12" fontWeight="600">
+          <text x="164" y="38" fill="var(--diagram-gold-text)" fontSize="12" fontWeight="600">
             完整拍入：头 · 肩 · 肘 · 手腕 · 手架手
           </text>
         </svg>
