@@ -1,3 +1,4 @@
+import { MATCH_KEY } from '../match/storage';
 import { useState, useEffect } from 'react';
 import { LOG_KEY, OLD_CHECKS, PROFILE, localDate, progress, emptyLog } from '../engine/trainingLog';
 import { AI_REPORT_STORAGE_KEY, AI_SETTINGS_STORAGE_KEY } from '../engine/aiAssistant';
@@ -44,9 +45,15 @@ export default function useLog() {
     }
   }
   function clear() {
-    if (!confirm('清空本机的测评、计划、打卡、问卷、主题、AI 缓存和密钥设置？此操作无法撤销。')) return;
+    if (
+      !confirm(
+        '清空本机的对局、记分模板、测评、计划、打卡、问卷、主题、AI 缓存和密钥设置？此操作无法撤销。'
+      )
+    )
+      return;
     try {
       for (const key of [
+        MATCH_KEY,
         LOG_KEY,
         OLD_CHECKS,
         PROFILE,

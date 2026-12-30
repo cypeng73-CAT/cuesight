@@ -55,7 +55,27 @@ const INSPECTOR_TABS = [
   { id: 'ai', label: 'AI 助教' },
 ];
 
+const Match = React.lazy(() => import('./match/Match'));
 export default function App() {
+  const [route, setRoute] = useState(location.hash);
+  useEffect(() => {
+    function navigate() {
+      setRoute(location.hash);
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, []);
+  return route === '#match' ? (
+    <React.Suspense fallback={<p role="status">正在打开记分板…</p>}>
+      <Match />
+    </React.Suspense>
+  ) : (
+    <Studio />
+  );
+}
+
+function Studio() {
   const stageRef = useRef(null);
   const fileInputRef = useRef(null);
   const abortRef = useRef(null);
@@ -628,6 +648,23 @@ export default function App() {
             <button id="btn-upload-video" className="btn" onClick={upload}>
               <IconUpload /> 换视频
             </button>
+          )}
+          {!activeSourceId && (
+            <a className="m-entry" href="#match">
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                viewBox="0 0 24 24"
+                fill="none"
+              >
+                <rect x="2" y="5" width="20" height="15" rx="3" />
+                <path d="M12 5v15M7 3v4m10-4v4M6 12h2v4M16 12h2v4h-2" />
+              </svg>
+              对局记分
+            </a>
           )}
           <button className="btn history-button" onClick={() => setSheet('history')}>
             <svg
