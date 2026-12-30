@@ -333,6 +333,7 @@ export async function extractVideoPoseTrack(videoEl, {
 
     const t = timestamps[i];
     await seekVideo(videoEl, t);
+    if (signal?.aborted) throw new DOMException("Analysis aborted", "AbortError");
     ctx.drawImage(videoEl, 0, 0, workW, workH);
 
     const mpTimestampMs = monotonicClockMs + Math.round((t - start) * 1000) + i;

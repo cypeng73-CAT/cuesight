@@ -1,3 +1,4 @@
+import {measures} from './trainingLog.js';
 /**
  * CueSight AI 助教 — 浏览器直连大模型（BYOK：用户自带 API Key）
  *
@@ -109,7 +110,7 @@ export function createDefaultAiSettings() {
     baseUrl: p.baseUrl,
     model: p.defaultModel,
     apiKey: '',
-    remember: true,
+    remember: false,
   };
 }
 
@@ -124,7 +125,7 @@ export function normalizeAiSettings(raw) {
     baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : provider.baseUrl,
     model: typeof raw.model === 'string' ? raw.model : provider.defaultModel,
     apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
-    remember: raw.remember !== false,
+    remember: raw.remember === true,
   };
 }
 
@@ -156,8 +157,9 @@ export function saveAiSettings(settings) {
         JSON.stringify({ ...normalized, apiKey: '', remember: false })
       );
     }
+    return true;
   } catch {
-    // Ignore storage quota errors
+    return false;
   }
 }
 
@@ -199,12 +201,12 @@ export const AI_SYSTEM_PROMPT = [
 /**
  * 将一次分析结果压缩为结构化上下文，既保留关键实测值，又避免把整条逐帧时间线塞给模型。
  */
-export function buildCoachContext({ report, plan, clipTitle }) {
+export function buildCoachContext({ report, plan }) {
   if (!report) return null;
   const m = report.metrics;
 
   const context = {
-    视频样本: clipTitle || '我的出杆样本',
+    指标解读: measures(m).map(x=>[x.label,x.value,x.target,x.state]),
     持杆手: report.meta?.gripSideLabel || '未识别',
     综合评分: report.overallScore,
     评级: `${report.rankBadge.grade}级 · ${report.rankBadge.label}`,
@@ -401,6 +403,7 @@ export async function streamAiCompletion({ settings, system, user, onDelta, sign
   let resp;
   try {
     resp = await fetch(endpoint, {
+      redirect: 'error',
       method: 'POST',
       headers,
       body: JSON.stringify(body),

@@ -365,7 +365,7 @@ const VideoOverlayStage = forwardRef(function VideoOverlayStage(
     report,
     currentTime,
     onTimeUpdate,
-    onLoadedMetadata,
+    onLoadedMetadata, onError,
     layers,
     proTemplateId,
     isLockingMode,
@@ -497,7 +497,7 @@ const VideoOverlayStage = forwardRef(function VideoOverlayStage(
         ref={videoRef}
         id="stroke-video-player"
         className="video-el"
-        src={videoSrc}
+        src={videoSrc} onError={onError}
         playsInline
         muted
         preload="auto"

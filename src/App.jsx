@@ -1,3 +1,16 @@
+import { Journal, Sheet } from './components/Journal';
+import Home from './components/Home';
+import useLog from './components/useLog';
+import {
+  summary,
+  progress,
+  startPlan,
+  checkDrill,
+  withReport,
+  validImpact,
+  measures,
+} from './engine/trainingLog';
+import './studio.css';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import VideoOverlayStage from './components/VideoOverlayStage';
 import WaveformChart from './components/WaveformChart';
@@ -5,31 +18,15 @@ import RadarHexagon from './components/RadarHexagon';
 import { CameraGuideModal, WebcamRecorderModal } from './components/Modals';
 import { SkillAssessmentModal, TrainingPlanPanel } from './components/TrainingPlanStudio';
 import AIAssistantPanel from './components/AIAssistant';
-import { extractVideoPoseTrack, ensurePoseLandmarker } from './engine/poseEngine';
+
 import { analyzeBilliardsStroke } from './engine/strokeAnalyzer';
-import {
-  buildStrokeReportDataUrl,
-  buildTrainingPlanDataUrl,
-} from './engine/reportCardExporter';
-import {
-  DEFAULT_PLAYER_PROFILE,
-  generateTrainingPlan,
-} from './engine/trainingPlanGenerator';
-import {
-  createDefaultAiSettings,
-  isAiConfigured,
-  loadAiSettings,
-  saveAiSettings,
-} from './engine/aiAssistant';
-import {
-  applyThemeToDocument,
-  persistTheme,
-  resolveInitialTheme,
-} from './theme';
+import { buildStrokeReportDataUrl, buildTrainingPlanDataUrl } from './engine/reportCardExporter';
+import { DEFAULT_PLAYER_PROFILE, generateTrainingPlan } from './engine/trainingPlanGenerator';
+import { createDefaultAiSettings, loadAiSettings, saveAiSettings } from './engine/aiAssistant';
+import { applyThemeToDocument, persistTheme, resolveInitialTheme } from './theme';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const PROFILE_STORAGE_KEY = 'cuesight_player_profile_v1';
-const CHECKS_STORAGE_KEY = 'cuesight_drill_checks_v1';
 
 const DEMO_CLIPS = [
   {
@@ -40,13 +37,13 @@ const DEMO_CLIPS = [
   },
   {
     id: 'amateur_faults',
-    title: '业余典型：抬头 + 提前掉肘 + 急出杆',
+    title: '抬头与提前掉肘',
     badgeClass: 'dot-fault',
     videoUrl: `${BASE_URL}demos/amateur_faults.mp4`,
   },
   {
     id: 'poke_stroke',
-    title: '发力不透：触球减速“点球”',
+    title: '触球减速与送杆不足',
     badgeClass: 'dot-warn',
     videoUrl: `${BASE_URL}demos/poke_stroke.mp4`,
   },
@@ -54,7 +51,7 @@ const DEMO_CLIPS = [
 
 const INSPECTOR_TABS = [
   { id: 'diagnostics', label: '动作诊断' },
-  { id: 'plan', label: '周期训练计划' },
+  { id: 'plan', label: '训练计划' },
   { id: 'ai', label: 'AI 助教' },
 ];
 
@@ -68,7 +65,7 @@ export default function App() {
   const [theme, setTheme] = useState(() => resolveInitialTheme());
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
-  const [activeSourceId, setActiveSourceId] = useState('amateur_faults');
+  const [activeSourceId, setActiveSourceId] = useState(null);
   const [userClip, setUserClip] = useState(null); // { url, title }
   const [videoDuration, setVideoDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -107,23 +104,59 @@ export default function App() {
   const [exportPreview, setExportPreview] = useState(null); // { dataUrl, filename }
 
   const [aiSettings, setAiSettings] = useState(() => loadAiSettings() || createDefaultAiSettings());
-  const aiConfigured = isAiConfigured(aiSettings);
+  const journal = useLog();
+  const { active, log, commit, date, failed, unreadable } = journal;
+  const [sheet, setSheet] = useState(null);
+  const [tools, setTools] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [returnPos, setReturnPos] = useState(null);
+  const [dirty, setDirty] = useState(false);
+  const [savingError, setSavingError] = useState(false);
+  const personal = activeSourceId === 'user';
+  const stats = active && progress(active, date);
+  const entry = useMemo(() => (personal && report ? summary(report) : null), [personal, report]);
+  const baseline = log.reports.find((r) => r.id === active?.baseline);
+  const saved = entry && log.reports.some((r) => r.id === entry.id);
+  const canCompare = entry && log.reports.some((r) => r.id !== entry.id);
+  const upload = () => {
+    setSheet(null);
+    fileInputRef.current?.click();
+  };
+  const openPlan = () => {
+    setSheet('training');
+    setPreview(null);
+  };
+  const closeSheet = () => setSheet(null);
+  const busy = analyzingState.active;
+  const validTrim =
+    trimStart >= 0 &&
+    trimEnd <= videoDuration &&
+    trimEnd - trimStart >= 0.5 &&
+    trimEnd - trimStart <= 6.50001;
+  const storageAlert = (failed || unreadable || savingError) && (
+    <div className="error-banner" role="alert">
+      {unreadable ? '无法读取本机数据，当前更改仅在本页有效。' : '本次未保存。请检查浏览器存储空间。'}
+      {!unreadable && (
+        <button
+          className="btn"
+          onClick={() => {
+            commit(log);
+            if (savingError) setSavingError(!saveAiSettings(aiSettings));
+          }}
+        >
+          重试保存
+        </button>
+      )}
+    </div>
+  );
 
   const [playerProfile, setPlayerProfile] = useState(() => {
     try {
+      if (log.plans[0]?.profile) return log.plans[0].profile;
       const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
       return saved ? { ...DEFAULT_PLAYER_PROFILE, ...JSON.parse(saved) } : DEFAULT_PLAYER_PROFILE;
     } catch {
       return DEFAULT_PLAYER_PROFILE;
-    }
-  });
-
-  const [checkedDrills, setCheckedDrills] = useState(() => {
-    try {
-      const saved = localStorage.getItem(CHECKS_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
     }
   });
 
@@ -161,58 +194,119 @@ export default function App() {
     };
   }, [moreMenuOpen]);
 
+  // Legacy camera, questionnaire and export overlays share keyboard handling.
+  useEffect(() => {
+    if (!(assessmentOpen || guideOpen || webcamOpen || exportPreview)) return;
+    const modal = document.querySelector('.modal-backdrop .modal-card');
+    const old = document.activeElement;
+    const buttons = () => [...modal.querySelectorAll('button:not(:disabled), a[href], input, select')];
+    buttons()[0]?.focus();
+    const handle = (e) => {
+      if (e.key === 'Escape') modal.parentElement.click();
+      if (e.key !== 'Tab') return;
+      const controls = buttons();
+      const first = controls[0],
+        last = controls.at(-1);
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      }
+      if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    };
+    document.addEventListener('keydown', handle);
+    return () => {
+      document.removeEventListener('keydown', handle);
+      old?.focus({ preventScroll: true });
+    };
+  }, [assessmentOpen, guideOpen, webcamOpen, exportPreview]);
   const handleSaveAiSettings = (next) => {
     setAiSettings(next);
-    saveAiSettings(next);
+    const success = saveAiSettings(next);
+    setSavingError(!success);
+    return success;
   };
 
-  const handleOpenAiAssistant = () => {
-    setInspectorTab('ai');
-    if (typeof window !== 'undefined' && window.innerWidth <= 1080) {
-      window.setTimeout(() => {
-        document.getElementById('ai-assistant-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 80);
-    }
-  };
-
-  const handleSaveProfile = (nextProfile) => {
-    setPlayerProfile(nextProfile);
-    setCheckedDrills({});
+  const handleSaveProfile = (profile) => {
+    setPreview({ profile, course: generateTrainingPlan(report, profile) });
     setInspectorTab('plan');
-    try {
-      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(nextProfile));
-      localStorage.removeItem(CHECKS_STORAGE_KEY);
-    } catch {
-      // Ignore storage quota errors
+    requestAnimationFrame(() =>
+      document.querySelector('.inspector-stack')?.scrollIntoView({ block: 'start' })
+    );
+  };
+
+  const begin = () => {
+    if (!entry || !preview) return;
+    commit(startPlan(log, preview.course, preview.profile, entry, date));
+    setPlayerProfile(preview.profile);
+    setPreview(null);
+    requestAnimationFrame(() =>
+      document.querySelector('.inspector-stack')?.scrollIntoView({ block: 'start' })
+    );
+  };
+
+  const retest = upload;
+  const exportCourse = (course, base, sample = false) => {
+    const res = buildTrainingPlanDataUrl({
+      plan: course,
+      report: base || { overallScore: '—' },
+      clipTitle: sample ? '体验样本' : base ? '个人测评' : '基线已删除',
+    });
+    if (res) {
+      setSheet(null);
+      setExportPreview(res);
     }
   };
+  const today = active && (
+    <>
+      <div className="weekline">
+        <b>
+          第 {stats.week} 周　今日 {stats.count} / {stats.total} 项
+        </b>
+        <span>
+          本周完成 {stats.sessions} 次，目标{stats.goal}
+        </span>
+      </div>
+      <p>{active.course.fourWeekRoadmap[stats.week - 1].goal}</p>
+      <button className={stats.count === stats.total ? 'btn btn-primary' : 'btn'} onClick={retest}>
+        选择视频复测
+      </button>
+      <TrainingPlanPanel
+        plan={active.course}
+        checkedDrills={active.checks[date] || {}}
+        onToggleDrillCheck={(i) => commit(checkDrill(log, active.id, i, date))}
+        onExportPlanCard={() => exportCourse(active.course, baseline)}
+      />
+    </>
+  );
 
-  const handleToggleDrillCheck = (idx) => {
-    setCheckedDrills((prev) => {
-      const next = { ...prev, [idx]: !prev[idx] };
-      try {
-        localStorage.setItem(CHECKS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
-      return next;
-    });
+  const cancelAnalysis = () => {
+    seekTo(trimStart);
+    abortRef.current?.abort();
+    setAnalyzingState({ active: false });
+    setTools(true);
   };
-
-  // Pre-warm MediaPipe PoseLandmarker WASM in the background so user uploads analyze immediately
-  useEffect(() => {
-    let mounted = true;
-    ensurePoseLandmarker()
-      .then(({ delegate }) => {
-        if (mounted) setMpStatus(`MediaPipe Pose 已就绪 (${delegate})`);
-      })
-      .catch(() => {
-        if (mounted) setMpStatus('MediaPipe Pose 按需加载');
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  function changeSource(id, clip) {
+    if (id === activeSourceId && !clip) return;
+    cancelAnalysis();
+    setReport(null);
+    setVideoDuration(0);
+    setCurrentTime(0);
+    setErrorMsg('');
+    setTools(false);
+    setDirty(false);
+    setIsLockingMode(false);
+    setLockPoint(null);
+    setReturnPos(null);
+    setAssessmentOpen(false);
+    setPreview(null);
+    setInspectorTab('diagnostics');
+    if (clip) setUserClip(clip);
+    setActiveSourceId(id);
+    window.scrollTo(0, 0);
+  }
 
   // Revoke blob URLs on unmount or new upload
   useEffect(() => {
@@ -226,25 +320,14 @@ export default function App() {
   const currentVideoUrl =
     activeSourceId === 'user' && userClip
       ? userClip.url
-      : DEMO_CLIPS.find((d) => d.id === activeSourceId)?.videoUrl || DEMO_CLIPS[0].videoUrl;
+      : DEMO_CLIPS.find((d) => d.id === activeSourceId)?.videoUrl || null;
 
   const currentClipTitle =
     activeSourceId === 'user' && userClip
       ? userClip.title
       : DEMO_CLIPS.find((d) => d.id === activeSourceId)?.title || '台球出杆样本';
 
-  // Stable fingerprint of the current analysis result; AI report is tied to it.
-  const aiReportKey = useMemo(() => {
-    if (!report) return null;
-    return [
-      report.overallScore,
-      report.meta.durationSec,
-      report.meta.sampleCount,
-      report.metrics.peakSpeedMS,
-      report.metrics.pauseDurationSec,
-      report.phases.impact.time,
-    ].join('|');
-  }, [report]);
+  const aiReportKey = report?.id;
 
   const seekTo = useCallback((t, pauseFirst = true) => {
     const vid = stageRef.current?.getVideoElement();
@@ -259,13 +342,7 @@ export default function App() {
   }, []);
 
   const runLiveMediaPipeAnalysis = useCallback(
-    async ({
-      customStart,
-      customEnd,
-      customLock,
-      customHand,
-      promptAssessmentOnFinish = false,
-    } = {}) => {
+    async ({ customStart, customEnd, customLock, customHand } = {}) => {
       const vid = stageRef.current?.getVideoElement();
       if (!vid || !vid.duration) return;
 
@@ -274,6 +351,13 @@ export default function App() {
       abortRef.current = controller;
 
       setErrorMsg('');
+      setReport(null);
+      setDirty(false);
+      setPreview(null);
+      setReturnPos(null);
+      setInspectorTab('diagnostics');
+      setTools(false);
+      setIsLockingMode(false);
       setAnalyzingState({
         active: true,
         progress: 0.02,
@@ -284,6 +368,8 @@ export default function App() {
       try {
         const startSec = customStart ?? trimStart;
         const endSec = customEnd ?? trimEnd;
+        const { extractVideoPoseTrack } = await import('./engine/poseEngine');
+        if (controller.signal.aborted) return;
         const trackData = await extractVideoPoseTrack(vid, {
           trimStart: startSec,
           trimEnd: endSec,
@@ -292,6 +378,7 @@ export default function App() {
           preferredHand: customHand ?? preferredHand,
           signal: controller.signal,
           onProgress: ({ progress, currentFrame, totalFrames, detectedCount }) => {
+            if (controller.signal.aborted) return;
             setAnalyzingState({
               active: true,
               progress,
@@ -301,18 +388,20 @@ export default function App() {
           },
         });
 
+        if (controller.signal.aborted) return;
         const result = analyzeBilliardsStroke(trackData);
-        setReport(result);
+        if (!validImpact(trackData, result))
+          throw Error('未能稳定识别击球过程，请从持杆手一侧重拍，拍全头、肩、肘及手腕。');
+        setReport({ ...result, id: crypto.randomUUID(), time: Date.now() });
         setMpStatus(trackData.engineLabel);
         setAnalyzingState({ active: false, progress: 1, label: '', detail: '' });
 
         // Jump right to impact frame after analysis so the user immediately sees the key posture readout
         seekTo(result.phases.impact.time, true);
-        if (promptAssessmentOnFinish) {
-          setAssessmentOpen(true);
-        }
       } catch (err) {
-        if (err?.name === 'AbortError') return;
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+        setTools(true);
+        seekTo(customStart ?? trimStart);
         setAnalyzingState({ active: false, progress: 0, label: '', detail: '' });
         setErrorMsg(err?.message || '视频骨骼分析失败，请尝试截取包含完整上半身出杆的 3~6 秒片段。');
       }
@@ -322,12 +411,16 @@ export default function App() {
 
   const loadBuiltInDemoReport = useCallback(
     async (demoId, handOverride = preferredHand) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
         setErrorMsg('');
         if (!demoTracksCacheRef.current) {
           const resp = await fetch(`${BASE_URL}demos/demo_tracks.json`);
           demoTracksCacheRef.current = await resp.json();
         }
+        if (controller.signal.aborted) return;
         const trackPayload = demoTracksCacheRef.current?.[demoId];
         if (!trackPayload) return;
 
@@ -335,9 +428,10 @@ export default function App() {
           ...trackPayload,
           preferredHand: handOverride,
         });
-        setReport(analyzed);
+        setReport({ ...analyzed, id: crypto.randomUUID(), time: Date.now() });
         seekTo(analyzed.phases.impact.time, true);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setErrorMsg(`加载内置样本数据失败：${err?.message || '未知错误'}`);
       }
     },
@@ -345,21 +439,34 @@ export default function App() {
   );
 
   const handleVideoLoadedMetadata = (vid) => {
-    const dur = Number((vid.duration || 0).toFixed(2));
+    if (vid !== stageRef.current?.getVideoElement()) return;
+    if (!Number.isFinite(vid.duration)) {
+      vid.ondurationchange = () => {
+        if (Number.isFinite(vid.duration)) {
+          vid.ondurationchange = null;
+          vid.currentTime = 0;
+          handleVideoLoadedMetadata(vid);
+        }
+      };
+      vid.currentTime = 1e9;
+      return;
+    }
+    const dur = Math.floor(vid.duration * 1000) / 1000;
     setVideoDuration(dur);
     vid.playbackRate = playbackRate;
-    const defaultEnd = Number(Math.min(dur, 6.5).toFixed(2));
+    const defaultEnd = Math.min(dur, 6.5);
     setTrimStart(0);
     setTrimEnd(defaultEnd);
     setIsPlaying(false);
 
     if (activeSourceId !== 'user') {
       loadBuiltInDemoReport(activeSourceId, preferredHand);
+    } else if (dur > 6.5 || dur < 0.5) {
+      setTools(true);
     } else {
       runLiveMediaPipeAnalysis({
         customStart: 0,
         customEnd: defaultEnd,
-        promptAssessmentOnFinish: true,
       });
     }
   };
@@ -370,25 +477,30 @@ export default function App() {
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
     const onEnded = () => setIsPlaying(false);
+    const stopAtEnd = () => {
+      if (!vid.paused && vid.currentTime >= trimEnd && trimEnd > trimStart) vid.pause();
+    };
+    vid.addEventListener('timeupdate', stopAtEnd);
     vid.addEventListener('play', onPlay);
     vid.addEventListener('pause', onPause);
     vid.addEventListener('ended', onEnded);
     return () => {
+      vid.removeEventListener('timeupdate', stopAtEnd);
       vid.removeEventListener('play', onPlay);
       vid.removeEventListener('pause', onPause);
       vid.removeEventListener('ended', onEnded);
     };
-  }, [currentVideoUrl]);
+  }, [currentVideoUrl, trimStart, trimEnd]);
 
   const handleTogglePlay = () => {
     const vid = stageRef.current?.getVideoElement();
     if (!vid) return;
     vid.playbackRate = playbackRate;
     if (vid.paused) {
-      if (vid.currentTime >= (vid.duration || 0) - 0.05) {
+      if (vid.currentTime < trimStart || vid.currentTime >= trimEnd - 0.05) {
         vid.currentTime = trimStart;
       }
-      vid.play();
+      vid.play().catch(() => setErrorMsg('无法播放，请使用浏览器支持的视频格式。'));
     } else {
       vid.pause();
     }
@@ -403,30 +515,11 @@ export default function App() {
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    setLockPoint(null);
-    setIsLockingMode(false);
-    setReport(null);
-    setUserClip({ url, title: file.name.replace(/\.[^.]+$/, '') });
-    setActiveSourceId('user');
+    changeSource('user', { url: URL.createObjectURL(file), title: file.name.replace(/\.[^.]+$/, '') });
     e.target.value = '';
   };
-
-  const handleRecordedClip = (blobUrl, label) => {
-    setLockPoint(null);
-    setIsLockingMode(false);
-    setReport(null);
-    setUserClip({ url: blobUrl, title: label });
-    setActiveSourceId('user');
-  };
-
-  const handleSelectDemo = (demoId) => {
-    if (abortRef.current) abortRef.current.abort();
-    setAnalyzingState({ active: false, progress: 0, label: '', detail: '' });
-    setIsLockingMode(false);
-    setLockPoint(null);
-    setActiveSourceId(demoId);
-  };
+  const handleRecordedClip = (url, title) => changeSource('user', { url, title });
+  const handleSelectDemo = (id) => changeSource(id);
 
   const handleToggleLayer = (key) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -435,34 +528,55 @@ export default function App() {
   const handleSelectLockPoint = (pt) => {
     setLockPoint(pt);
     setIsLockingMode(false);
-    runLiveMediaPipeAnalysis({ customLock: pt });
+    setDirty(true);
+    setTools(true);
   };
 
-  const handleExportPng = () => {
+  const handleExportPng = async () => {
     if (!report) return;
+    const video = stageRef.current?.getVideoElement();
+    if (!video) return;
+    seekTo(report.phases.impact.time);
+    if (video.seeking)
+      await new Promise((resolve) => {
+        const timeout = setTimeout(resolve, 1500);
+        video.addEventListener(
+          'seeked',
+          () => {
+            clearTimeout(timeout);
+            resolve();
+          },
+          { once: true }
+        );
+      });
+    if (video !== stageRef.current?.getVideoElement()) return;
     const snap = stageRef.current?.captureSnapshotCanvas();
     const res = buildStrokeReportDataUrl({
       report,
-      clipTitle: currentClipTitle,
+      clipTitle: personal ? '个人测评' : currentClipTitle,
       snapshotCanvas: snap,
     });
     if (res) setExportPreview(res);
   };
 
-  const handleExportPlanPng = () => {
-    if (!trainingPlan || !report) return;
-    const res = buildTrainingPlanDataUrl({
-      plan: trainingPlan,
-      report,
-      clipTitle: currentClipTitle,
-    });
-    if (res) setExportPreview(res);
+  const jumpToIssue = (issue) => {
+    const layer =
+      {
+        'head-lift': 'headLine',
+        'elbow-drop': 'elbowRing',
+        'cue-pitch': 'cueAndTrail',
+        'poke-stroke': 'cueAndTrail',
+      }[issue.id] || 'skeleton';
+    setLayers((old) => ({ ...old, [layer]: true }));
+    seekTo(report.phases[issue.targetPhase].time);
+    if (window.innerWidth <= 1080 && returnPos === null) setReturnPos(window.scrollY);
+    document.getElementById('video-stage-viewport')?.scrollIntoView({ block: 'nearest' });
   };
 
   const activePhaseKey = (() => {
     if (!report) return null;
     for (const key of ['address', 'backswing', 'impact', 'follow']) {
-      if (Math.abs(currentTime - report.phases[key].time) < 0.045) return key;
+      if (Math.abs(currentTime - report.phases[key]?.time) < 0.045) return key;
     }
     return null;
   })();
@@ -471,28 +585,35 @@ export default function App() {
     report?.rankBadge?.grade === 'S' || report?.rankBadge?.grade === 'A'
       ? 'grade-s'
       : report?.rankBadge?.grade === 'B'
-      ? 'grade-b'
-      : 'grade-c';
+        ? 'grade-b'
+        : 'grade-c';
 
   return (
     <div className="app-shell">
       {/* Top Studio Header */}
       <header className="topbar">
-        <div className="brand-group">
+        <button className="brand-group" aria-label="返回首页" onClick={() => changeSource(null)}>
           <div className="brand-mark" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <circle cx="15.5" cy="8.5" r="5.5" stroke="#f2faf7" strokeWidth="2" />
               <circle cx="15.5" cy="8.5" r="1.8" fill="#e8b24f" />
-              <line x1="3" y1="21" x2="11.5" y2="12.5" stroke="#f2faf7" strokeWidth="2.2" strokeLinecap="round" />
+              <line
+                x1="3"
+                y1="21"
+                x2="11.5"
+                y2="12.5"
+                stroke="#f2faf7"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
             </svg>
           </div>
           <div className="brand-title-wrap">
             <h1>
               CueSight <span className="brand-cn">杆感实验室</span>
             </h1>
-            <p className="brand-subtitle">浏览器本地骨骼追踪 · 出杆诊断与周期训练计划</p>
           </div>
-        </div>
+        </button>
 
         <div className="topbar-actions">
           <input
@@ -503,47 +624,24 @@ export default function App() {
             style={{ display: 'none' }}
             onChange={handleFileChange}
           />
-          <button
-            id="btn-open-ai"
-            type="button"
-            className={`btn btn-ai ${inspectorTab === 'ai' ? 'is-active' : ''}`}
-            onClick={handleOpenAiAssistant}
-          >
-            <IconSparkle />
-            AI 助教
-            <span className={`ai-dot ${aiConfigured ? 'on' : ''}`} aria-hidden="true" />
+          {activeSourceId && (
+            <button id="btn-upload-video" className="btn" onClick={upload}>
+              <IconUpload /> 换视频
+            </button>
+          )}
+          <button className="btn history-button" onClick={() => setSheet('history')}>
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2" />
+            </svg>
+            历史
           </button>
-          <button
-            id="btn-open-assessment"
-            type="button"
-            className="btn btn-soft"
-            onClick={() => setAssessmentOpen(true)}
-          >
-            定制训练计划
-          </button>
-          <button
-            id="btn-upload-video"
-            type="button"
-            className="btn btn-primary"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <IconUpload />
-            上传练球视频
-          </button>
-
-          <div className="topbar-divider" aria-hidden="true" />
-
-          <button
-            id="btn-theme-toggle"
-            type="button"
-            className="icon-btn"
-            onClick={handleToggleTheme}
-            aria-label={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
-            title={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
-          >
-            {theme === 'dark' ? <IconSun /> : <IconMoon />}
-          </button>
-
           <div className="more-menu-wrap" ref={moreMenuRef}>
             <button
               id="btn-more-menu"
@@ -559,6 +657,40 @@ export default function App() {
             </button>
             {moreMenuOpen && (
               <div className="more-menu" role="menu">
+                <button
+                  className="menu-item"
+                  role="menuitem"
+                  id="btn-theme-toggle"
+                  onClick={() => {
+                    handleToggleTheme();
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  {theme === 'dark' ? <IconSun /> : <IconMoon />} 切换{theme === 'dark' ? '浅' : '深'}
+                  色模式
+                </button>
+                <button
+                  className="menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setSheet('settings');
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <IconSparkle /> AI 设置
+                </button>
+                {active && (
+                  <button
+                    className="menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      openPlan();
+                      setMoreMenuOpen(false);
+                    }}
+                  >
+                    今日训练
+                  </button>
+                )}
                 <button
                   id="btn-record-camera"
                   type="button"
@@ -605,551 +737,579 @@ export default function App() {
         </div>
       </header>
 
-      {/* Demo & Uploaded Source Strip */}
-      <nav className="source-strip" aria-label="测试视频样本切换">
-        <div className="source-tabs">
-          <span className="source-label">体验样本</span>
-          {DEMO_CLIPS.map((clip) => (
-            <button
-              key={clip.id}
-              id={`btn-sample-${clip.id}`}
-              type="button"
-              className={`chip-tab ${activeSourceId === clip.id ? 'active' : ''}`}
-              onClick={() => handleSelectDemo(clip.id)}
-            >
-              <span className={`chip-dot ${clip.badgeClass}`} />
-              {clip.title}
+      {!sheet && storageAlert}
+      {!activeSourceId ? (
+        <Home
+          demos={DEMO_CLIPS}
+          select={handleSelectDemo}
+          upload={upload}
+          camera={() => setWebcamOpen(true)}
+          guide={() => setGuideOpen(true)}
+          stats={stats}
+          active={active}
+          openPlan={openPlan}
+          previous={userClip}
+        />
+      ) : (
+        <>
+          <div className="source-row">
+            <button className="back-home" onClick={() => changeSource(null)}>
+              ‹ 首页
             </button>
-          ))}
-          {userClip && (
-            <button
-              id="btn-sample-user"
-              type="button"
-              className={`chip-tab ${activeSourceId === 'user' ? 'active' : ''}`}
-              onClick={() => setActiveSourceId('user')}
-            >
-              <span className="chip-dot dot-user" />
-              我的视频：{userClip.title}
-            </button>
-          )}
-        </div>
-
-        <div className="engine-status">
-          <span className="engine-dot" aria-hidden="true" />
-          <span>本地隐私计算 · 视频不上传</span>
-          <span className="engine-sep">/</span>
-          <span className="tabular">{mpStatus}</span>
-        </div>
-      </nav>
-
-      {errorMsg && (
-        <div className="error-banner" role="alert">
-          <span>{errorMsg}</span>
-          <button
-            id="btn-dismiss-error"
-            type="button"
-            className="btn btn-compact"
-            onClick={() => setErrorMsg('')}
-          >
-            知道了
-          </button>
-        </div>
-      )}
-
-      {/* Main Two-Column Studio */}
-      <main className="workspace-grid">
-        {/* Left: Video HUD Stage + Transport + Waveform */}
-        <section className="panel stage-panel" aria-label="视频辅助线回放与出杆波形">
-          <div className="hud-toolbar">
-            <div className="hud-toggles">
-              <button
-                id="toggle-hud-skeleton"
-                type="button"
-                className={`toggle-pill ${layers.skeleton ? 'on' : ''}`}
-                onClick={() => handleToggleLayer('skeleton')}
-              >
-                骨骼与小臂角
-              </button>
-              <button
-                id="toggle-hud-headline"
-                type="button"
-                className={`toggle-pill ${layers.headLine ? 'on' : ''}`}
-                onClick={() => handleToggleLayer('headLine')}
-              >
-                头顶警戒线
-              </button>
-              <button
-                id="toggle-hud-elbow"
-                type="button"
-                className={`toggle-pill ${layers.elbowRing ? 'on' : ''}`}
-                onClick={() => handleToggleLayer('elbowRing')}
-              >
-                锁肘定力圈
-              </button>
-              <button
-                id="toggle-hud-cue"
-                type="button"
-                className={`toggle-pill ${layers.cueAndTrail ? 'on' : ''}`}
-                onClick={() => handleToggleLayer('cueAndTrail')}
-              >
-                球杆与手腕轨迹
-              </button>
-              <button
-                id="toggle-hud-pro"
-                type="button"
-                className={`toggle-pill ${layers.proGhost ? 'on-brass' : ''}`}
-                onClick={() => handleToggleLayer('proGhost')}
-              >
-                叠加职业标准骨架
-              </button>
-              {layers.proGhost && (
-                <select
-                  id="select-pro-template"
-                  className="pro-select"
-                  value={proTemplateId}
-                  onChange={(e) => setProTemplateId(e.target.value)}
-                >
-                  <option value="pendulum">经典钟摆式模板</option>
-                  <option value="piston">现代活塞穿透模板</option>
-                </select>
-              )}
-            </div>
-
-            <button
-              id="btn-lock-subject"
-              type="button"
-              className={`toggle-pill ${isLockingMode ? 'on' : ''}`}
-              onClick={() => setIsLockingMode((v) => !v)}
-              title="球房背景有其他人走动时，点选画面中的自己锁定追踪目标"
-            >
-              {lockPoint ? '已锁定击球者 (重选)' : '锁定击球者'}
-            </button>
+            <span>
+              {personal ? '我的视频' : '体验样本'}　{currentClipTitle}
+            </span>
+            <small>{personal ? '本机处理，不上传视频' : '不计入个人记录'}</small>
           </div>
-
-          <VideoOverlayStage
-            ref={stageRef}
-            videoSrc={currentVideoUrl}
-            report={report}
-            currentTime={currentTime}
-            onTimeUpdate={setCurrentTime}
-            onLoadedMetadata={handleVideoLoadedMetadata}
-            layers={layers}
-            proTemplateId={proTemplateId}
-            isLockingMode={isLockingMode}
-            lockPoint={lockPoint}
-            onSelectLockPoint={handleSelectLockPoint}
-            analyzingState={analyzingState}
-          />
-
-          {/* Transport & Keyframe Phase Jumps */}
-          <div className="transport-bar">
-            <div className="transport-left">
+          {errorMsg && (
+            <div className="error-banner" role="alert">
+              <span>{errorMsg}</span>
               <button
-                id="btn-play-pause"
-                type="button"
-                className="btn btn-compact btn-primary"
-                onClick={handleTogglePlay}
-              >
-                {isPlaying ? '暂停' : '慢放回看'}
-              </button>
-              <button
-                id="btn-prev-frame"
+                id="btn-dismiss-error"
                 type="button"
                 className="btn btn-compact"
-                onClick={() => seekTo(currentTime - 1 / 60, true)}
-                title="后退一帧"
+                onClick={() => setErrorMsg('')}
               >
-                -1帧
+                知道了
               </button>
-              <button
-                id="btn-next-frame"
-                type="button"
-                className="btn btn-compact"
-                onClick={() => seekTo(currentTime + 1 / 60, true)}
-                title="前进一帧"
-              >
-                +1帧
-              </button>
-
-              <div className="speed-group" aria-label="回放倍速">
-                {[0.25, 0.5, 1.0].map((spd) => (
-                  <button
-                    key={spd}
-                    id={`btn-speed-${spd}`}
-                    type="button"
-                    className={`speed-btn ${playbackRate === spd ? 'active' : ''}`}
-                    onClick={() => handleChangeSpeed(spd)}
-                  >
-                    {spd}x
-                  </button>
-                ))}
-              </div>
             </div>
-
-            {report && (
-              <div className="phase-jumps" aria-label="出杆关键帧跳转">
-                {[
-                  { key: 'address', label: '1. 架杆准备' },
-                  { key: 'backswing', label: '2. 后摆顶点' },
-                  { key: 'impact', label: '3. 触球瞬间' },
-                  { key: 'follow', label: '4. 送杆终点' },
-                ].map((ph) => (
-                  <button
-                    key={ph.key}
-                    id={`btn-phase-${ph.key}`}
-                    type="button"
-                    className={`phase-btn ${activePhaseKey === ph.key ? 'current' : ''}`}
-                    onClick={() => seekTo(report.phases[ph.key].time, true)}
-                  >
-                    {ph.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Trim Range & Live MediaPipe Re-Run Controls */}
-          <div className="trim-strip">
-            <div className="trim-inputs">
-              <label htmlFor="input-trim-start">
-                分析区间(秒)
-                <input
-                  id="input-trim-start"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max={Math.max(0, trimEnd - 0.5)}
-                  value={trimStart}
-                  onChange={(e) => setTrimStart(Math.max(0, Number(e.target.value)))}
-                  className="num-input"
-                />
-              </label>
-              <span style={{ color: 'var(--text-muted)' }}>至</span>
-              <label htmlFor="input-trim-end">
-                <input
-                  id="input-trim-end"
-                  type="number"
-                  step="0.1"
-                  min={trimStart + 0.5}
-                  max={Math.max(trimStart + 0.5, videoDuration || 30)}
-                  value={trimEnd}
-                  onChange={(e) =>
-                    setTrimEnd(Math.min(videoDuration || 60, Math.max(trimStart + 0.5, Number(e.target.value))))
-                  }
-                  className="num-input"
-                />
-              </label>
-
-              <label htmlFor="select-handedness">
-                持杆手
-                <select
-                  id="select-handedness"
-                  className="hand-select"
-                  value={preferredHand}
-                  onChange={(e) => {
-                    const nextHand = e.target.value;
-                    setPreferredHand(nextHand);
-                    if (activeSourceId !== 'user') {
-                      loadBuiltInDemoReport(activeSourceId, nextHand);
-                    }
-                  }}
-                >
-                  <option value="auto">自动识别</option>
-                  <option value="right">右手持杆</option>
-                  <option value="left">左手持杆</option>
-                </select>
-              </label>
-            </div>
-
-            <button
-              id="btn-run-mediapipe"
-              type="button"
-              className="btn btn-compact"
-              disabled={analyzingState.active}
-              onClick={() => runLiveMediaPipeAnalysis()}
-            >
-              运行 MediaPipe 骨骼重测
-            </button>
-          </div>
-
-          {/* Synchronized Waveform Scrubber */}
-          {report && (
-            <WaveformChart
-              report={report}
-              currentTime={currentTime}
-              theme={theme}
-              onSeek={(t) => seekTo(t, true)}
-            />
-          )}
-        </section>
-
-        {/* Right: Biomechanical Scorecard + 6D Radar + Coaching Prescription */}
-        <aside className="inspector-stack" aria-label="动作评分与教练诊断报告">
-          {report ? (
-            <section className="panel score-header-panel">
-              <div className="score-top-row">
-                <div className="score-number-block">
-                  <span id="overall-score-value" className="score-big">
-                    {report.overallScore}
-                  </span>
-                  <span className={`score-grade-tag ${gradeClass}`}>
-                    {report.rankBadge.grade}级 · {report.rankBadge.label}
-                  </span>
-                </div>
-                <div className="score-meta-block">
-                  <span className="tabular score-meta-text">
-                    {report.meta.gripSideLabel} · 运杆 {report.metrics.warmUpStrokes} 次
-                  </span>
-                  <button
-                    id="btn-export-png-inline"
-                    type="button"
-                    className="btn btn-compact btn-ghost"
-                    onClick={handleExportPng}
-                  >
-                    导出战报图
-                  </button>
-                </div>
-              </div>
-
-              <p className="score-summary">{report.rankBadge.summary}</p>
-
-              <div className="radar-metrics-wrap">
-                <RadarHexagon radar={report.radar} />
-
-                <div className="metrics-mini-grid">
-                  <MetricTile
-                    label="触球小臂角"
-                    value={`${report.metrics.forearmAngleAtImpact}°`}
-                    refText="理想 88°~92°"
-                    status={
-                      Math.abs(report.metrics.forearmDeviationDeg) <= 4
-                        ? 'ok'
-                        : Math.abs(report.metrics.forearmDeviationDeg) <= 8
-                        ? 'warn'
-                        : 'bad'
-                    }
-                  />
-                  <MetricTile
-                    label="触球前锁肘"
-                    value={`${Math.abs(report.metrics.preImpactElbowDropCm).toFixed(1)} cm`}
-                    refText={`送杆后 ${Math.abs(report.metrics.postImpactElbowDropCm).toFixed(1)} cm`}
-                    status={
-                      Math.abs(report.metrics.preImpactElbowDropCm) <= 1.2
-                        ? 'ok'
-                        : Math.abs(report.metrics.preImpactElbowDropCm) <= 2.4
-                        ? 'warn'
-                        : 'bad'
-                    }
-                  />
-                  <MetricTile
-                    label="头部起伏"
-                    value={`${report.metrics.headBobCm.toFixed(1)} cm`}
-                    refText="理想 < 0.8 cm"
-                    status={
-                      report.metrics.headBobCm <= 1.1
-                        ? 'ok'
-                        : report.metrics.headBobCm <= 2.2
-                        ? 'warn'
-                        : 'bad'
-                    }
-                  />
-                  <MetricTile
-                    label="后摆停顿"
-                    value={`${report.metrics.pauseDurationSec.toFixed(2)} s`}
-                    refText="理想 0.18~0.45 s"
-                    status={
-                      report.metrics.pauseDurationSec >= 0.15
-                        ? 'ok'
-                        : report.metrics.pauseDurationSec >= 0.08
-                        ? 'warn'
-                        : 'bad'
-                    }
-                  />
-                  <MetricTile
-                    label="峰值出杆速"
-                    value={`${report.metrics.peakSpeedMS.toFixed(2)} m/s`}
-                    refText={`触球保持 ${report.metrics.velAtImpactRatio}%`}
-                    status={report.metrics.velAtImpactRatio >= 85 ? 'ok' : 'warn'}
-                  />
-                  <MetricTile
-                    label="送杆延伸"
-                    value={`${report.metrics.followThroughCm.toFixed(1)} cm`}
-                    refText={`仰角漂移 ${report.metrics.cuePitchDriftDeg > 0 ? '+' : ''}${report.metrics.cuePitchDriftDeg}°`}
-                    status={
-                      report.metrics.followThroughCm >= 8.5 &&
-                      Math.abs(report.metrics.cuePitchDriftDeg) <= 2.0
-                        ? 'ok'
-                        : 'warn'
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-          ) : (
-            <section className="panel score-header-panel score-empty-panel">
-              <div className="score-top-row">
-                <div className="score-number-block">
-                  <span className="score-big score-big-muted">--</span>
-                  <span className="score-grade-tag grade-empty">待测</span>
-                </div>
-                <span className="score-meta-text">本地 MediaPipe Pose · 六维生物力学</span>
-              </div>
-              <p className="score-summary">
-                在左侧选择体验样本，或上传一段侧面出杆视频，约 10 秒即可完成本地骨骼解算与六维评分。
-              </p>
-            </section>
           )}
 
-          {/* Segmented Tab Switcher: Diagnostics / Training Plan / AI Assistant */}
-          <div className="inspector-tabs-bar" role="tablist" aria-label="诊断、训练计划与 AI 助教切换">
-            {INSPECTOR_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                id={`tab-view-${tab.id}`}
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === tab.id}
-                className={`inspector-tab-btn ${inspectorTab === tab.id ? 'active' : ''} ${
-                  tab.id === 'ai' ? 'tab-ai' : ''
-                }`}
-                onClick={() => setInspectorTab(tab.id)}
-              >
-                {tab.id === 'ai' && <IconSparkle size={13} />}
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          {/* Main Two-Column Studio */}
+          <main className="workspace-grid">
+            {/* Left: Video HUD Stage + Transport + Waveform */}
+            <section className="panel stage-panel" aria-label="视频辅助线回放与出杆波形">
+              <VideoOverlayStage
+                key={currentVideoUrl}
+                ref={stageRef}
+                onError={() => setErrorMsg('无法解码视频，请换用 MP4（H.264）格式或重新拍摄。')}
+                videoSrc={currentVideoUrl}
+                report={report}
+                currentTime={currentTime}
+                onTimeUpdate={setCurrentTime}
+                onLoadedMetadata={handleVideoLoadedMetadata}
+                layers={layers}
+                proTemplateId={proTemplateId}
+                isLockingMode={isLockingMode}
+                lockPoint={lockPoint}
+                onSelectLockPoint={handleSelectLockPoint}
+                analyzingState={analyzingState}
+              />
 
-          {inspectorTab === 'diagnostics' &&
-            (report ? (
-              <section className="panel coaching-panel">
-                <h2 className="section-heading">
-                  <span>教练诊断与即时纠偏动作</span>
-                  <span className="section-heading-note">按扣分权重排序</span>
-                </h2>
+              {busy ? (
+                <button className="btn" onClick={cancelAnalysis}>
+                  取消分析
+                </button>
+              ) : (
+                <>
+                  {returnPos !== null && (
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        window.scrollTo(0, returnPos);
+                        setReturnPos(null);
+                      }}
+                    >
+                      返回诊断 ↓
+                    </button>
+                  )}
+                  <input
+                    type="range"
+                    aria-label="视频时间轴"
+                    className="scrub"
+                    min="0"
+                    max={videoDuration}
+                    step="0.001"
+                    value={currentTime}
+                    onChange={(e) => seekTo(Number(e.target.value))}
+                  />
 
-                <div className="diag-list">
-                  {report.diagnostics.map((d) => (
-                    <article key={d.id} className="diag-item">
-                      <div className="diag-item-top">
-                        <div className="diag-title-row">
-                          <span
-                            className={`sev-tag ${
-                              d.severity === 'high'
-                                ? 'sev-high'
-                                : d.severity === 'medium'
-                                ? 'sev-medium'
-                                : 'sev-good'
-                            }`}
+                  <div className="transport-bar">
+                    <div className="transport-left">
+                      <button
+                        id="btn-play-pause"
+                        type="button"
+                        className="btn btn-compact"
+                        onClick={handleTogglePlay}
+                      >
+                        {isPlaying ? '暂停' : '慢放回看'}
+                      </button>
+                      <button
+                        id="btn-prev-frame"
+                        type="button"
+                        className="btn btn-compact"
+                        onClick={() => seekTo(currentTime - 1 / (personal ? 30 : 60), true)}
+                        title="后退一帧"
+                      >
+                        -1帧
+                      </button>
+                      <button
+                        id="btn-next-frame"
+                        type="button"
+                        className="btn btn-compact"
+                        onClick={() => seekTo(currentTime + 1 / (personal ? 30 : 60), true)}
+                        title="前进一帧"
+                      >
+                        +1帧
+                      </button>
+
+                      <div className="speed-group" aria-label="回放倍速">
+                        {[0.25, 0.5, 1.0].map((spd) => (
+                          <button
+                            key={spd}
+                            id={`btn-speed-${spd}`}
+                            type="button"
+                            className={`speed-btn ${playbackRate === spd ? 'active' : ''}`}
+                            onClick={() => handleChangeSpeed(spd)}
                           >
-                            {d.severity === 'high'
-                              ? '重点纠正'
-                              : d.severity === 'medium'
-                              ? '细节优化'
-                              : '动作标杆'}
-                          </span>
-                          <span className="diag-title">{d.title}</span>
+                            {spd}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {report && (
+                      <div className="phase-jumps" aria-label="出杆关键帧跳转">
+                        {[
+                          { key: 'address', label: '架杆准备' },
+                          { key: 'backswing', label: '后摆顶点' },
+                          { key: 'impact', label: '触球瞬间' },
+                          { key: 'follow', label: '送杆终点' },
+                        ].map((ph) => (
+                          <button
+                            key={ph.key}
+                            id={`btn-phase-${ph.key}`}
+                            type="button"
+                            className={`phase-btn ${activePhaseKey === ph.key ? 'current' : ''}`}
+                            disabled={!report.phases[ph.key]}
+                            title={report.phases[ph.key] ? ph.label : '缺少对应帧'}
+                            onClick={() => seekTo(report.phases[ph.key].time, true)}
+                          >
+                            {ph.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    className="tools-button"
+                    aria-expanded={tools}
+                    onClick={() => setTools(!tools)}
+                  >
+                    回放工具{dirty ? '（更改待分析）' : ''}{' '}
+                    <span>{tools ? '收起 −' : '辅助线、波形与区间 ＋'}</span>
+                  </button>
+                  {tools && (
+                    <>
+                      {personal && videoDuration > 0 && (
+                        <div className="trim-area">
+                          <b>选择分析区间</b>　单次出杆，建议 3–6 秒
+                          {[trimStart, trimEnd].map((v, i) => (
+                            <label key={i}>
+                              {i ? '结束' : '开始'}
+                              <input
+                                aria-label={i ? '结束时间' : '开始时间'}
+                                type="range"
+                                min={0}
+                                max={videoDuration}
+                                value={v}
+                                step=".01"
+                                onChange={(e) => {
+                                  const t = Number(e.target.value);
+                                  if (i) setTrimEnd(t);
+                                  else {
+                                    setTrimStart(t);
+                                    setTrimEnd(Math.min(videoDuration, t + 6.5));
+                                  }
+                                  setDirty(true);
+                                  seekTo(t);
+                                }}
+                              />
+                              {v.toFixed(2)} s
+                            </label>
+                          ))}
+                          {!validTrim && (
+                            <p role="alert">请选择 0.5 至 6.5 秒的片段，结束时间应晚于开始时间。</p>
+                          )}
+                        </div>
+                      )}
+                      <div className="hud-toolbar">
+                        <div className="hud-toggles">
+                          <button
+                            id="toggle-hud-skeleton"
+                            type="button"
+                            className={`toggle-pill ${layers.skeleton ? 'on' : ''}`}
+                            onClick={() => handleToggleLayer('skeleton')}
+                          >
+                            骨骼与小臂角
+                          </button>
+                          <button
+                            id="toggle-hud-headline"
+                            type="button"
+                            className={`toggle-pill ${layers.headLine ? 'on' : ''}`}
+                            onClick={() => handleToggleLayer('headLine')}
+                          >
+                            头顶警戒线
+                          </button>
+                          <button
+                            id="toggle-hud-elbow"
+                            type="button"
+                            className={`toggle-pill ${layers.elbowRing ? 'on' : ''}`}
+                            onClick={() => handleToggleLayer('elbowRing')}
+                          >
+                            锁肘定力圈
+                          </button>
+                          <button
+                            id="toggle-hud-cue"
+                            type="button"
+                            className={`toggle-pill ${layers.cueAndTrail ? 'on' : ''}`}
+                            onClick={() => handleToggleLayer('cueAndTrail')}
+                          >
+                            球杆与手腕轨迹
+                          </button>
+                          <button
+                            id="toggle-hud-pro"
+                            type="button"
+                            className={`toggle-pill ${layers.proGhost ? 'on-brass' : ''}`}
+                            onClick={() => handleToggleLayer('proGhost')}
+                          >
+                            叠加职业标准骨架
+                          </button>
+                          {layers.proGhost && (
+                            <select
+                              id="select-pro-template"
+                              className="pro-select"
+                              value={proTemplateId}
+                              onChange={(e) => setProTemplateId(e.target.value)}
+                            >
+                              <option value="pendulum">经典钟摆式模板</option>
+                              <option value="piston">现代活塞穿透模板</option>
+                            </select>
+                          )}
                         </div>
 
-                        {d.targetPhase && report.phases[d.targetPhase] && (
-                          <button
-                            id={`btn-diag-jump-${d.id}`}
-                            type="button"
-                            className="btn btn-compact"
-                            onClick={() => seekTo(report.phases[d.targetPhase].time, true)}
+                        <button
+                          id="btn-lock-subject"
+                          hidden={!personal}
+                          type="button"
+                          className={`toggle-pill ${isLockingMode ? 'on' : ''}`}
+                          onClick={() => setIsLockingMode((v) => !v)}
+                          title="球房背景有其他人走动时，点选画面中的自己锁定追踪目标"
+                        >
+                          {isLockingMode
+                            ? '请点选画面中的自己'
+                            : lockPoint
+                              ? '已锁定击球者 (重选)'
+                              : '锁定击球者'}
+                        </button>
+                      </div>
+
+                      <div className="trim-strip">
+                        <label>
+                          持杆手　
+                          <select
+                            id="select-handedness"
+                            className="hand-select"
+                            value={preferredHand}
+                            onChange={(e) => {
+                              setPreferredHand(e.target.value);
+                              if (personal) setDirty(true);
+                              else loadBuiltInDemoReport(activeSourceId, e.target.value);
+                            }}
                           >
-                            定格该帧
+                            <option value="auto">自动识别</option>
+                            <option value="right">右手</option>
+                            <option value="left">左手</option>
+                          </select>
+                        </label>
+                        {personal && (
+                          <button
+                            id="btn-run-mediapipe"
+                            className={report ? 'btn' : 'btn btn-primary'}
+                            disabled={!validTrim}
+                            onClick={() => runLiveMediaPipeAnalysis()}
+                          >
+                            {report ? '重新分析' : '开始分析'}
                           </button>
                         )}
                       </div>
+                      {report && (
+                        <>
+                          <WaveformChart
+                            report={report}
+                            currentTime={currentTime}
+                            theme={theme}
+                            onSeek={(t) => seekTo(t)}
+                          />
+                          <small>{personal ? mpStatus : '预录样本轨迹'}</small>
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </section>
 
-                      <p className="diag-impact">{d.impact}</p>
-                      <p className="diag-drill">{d.drill}</p>
-                    </article>
-                  ))}
-                </div>
-
-                <div className="plan-cta-banner">
-                  <span className="plan-cta-text">
-                    结合你的实战水平与痛点，生成精确到分钟的四周球房课表
-                  </span>
+            {/* Right: Biomechanical Scorecard + 6D Radar + Coaching Prescription */}
+            <aside className="inspector-stack" aria-label="动作评分与教练诊断报告">
+              {/* Segmented Tab Switcher: Diagnostics / Training Plan / AI Assistant */}
+              <div
+                className="inspector-tabs-bar"
+                role="tablist"
+                aria-label="诊断、训练计划与 AI 助教切换"
+              >
+                {INSPECTOR_TABS.map((tab) => (
                   <button
-                    id="btn-banner-open-plan"
+                    key={tab.id}
+                    id={`tab-view-${tab.id}`}
                     type="button"
-                    className="btn btn-compact btn-primary"
-                    onClick={() => setAssessmentOpen(true)}
+                    role="tab"
+                    aria-selected={inspectorTab === tab.id}
+                    className={`inspector-tab-btn ${inspectorTab === tab.id ? 'active' : ''} ${
+                      tab.id === 'ai' ? 'tab-ai' : ''
+                    }`}
+                    onClick={() => setInspectorTab(tab.id)}
                   >
-                    回答当前水平 · 定制训练计划
+                    {tab.id === 'ai' && <IconSparkle size={13} />}
+                    {tab.label}
                   </button>
-                </div>
-              </section>
-            ) : (
-              <section className="panel coaching-panel">
-                <h2 className="section-heading">等待视频分析结果</h2>
-                <p className="empty-hint-text">
-                  请上传一段侧面视角的台球击球视频（建议 60fps 慢动作），或点选上方体验样本，即可查看教练诊断与纠偏处方。
-                </p>
-              </section>
-            ))}
+                ))}
+              </div>
 
-          {inspectorTab === 'plan' &&
-            (report && trainingPlan ? (
-              <section className="panel coaching-panel">
-                <h2 className="section-heading">
-                  <span>专属周期训练计划（视频数据 × 实战水平）</span>
-                </h2>
-                <TrainingPlanPanel
-                  plan={trainingPlan}
-                  checkedDrills={checkedDrills}
-                  onToggleDrillCheck={handleToggleDrillCheck}
-                  onOpenAssessment={() => setAssessmentOpen(true)}
-                  onExportPlanCard={handleExportPlanPng}
+              {inspectorTab === 'diagnostics' &&
+                (report ? (
+                  <section className="panel result">
+                    <div className="rating">
+                      <div>
+                        <span id="overall-score-value" className="score-big">
+                          {report.overallScore}
+                        </span>
+                        <small> / 100</small>
+                      </div>
+                      <div>
+                        <span className={'score-grade-tag ' + gradeClass}>
+                          {report.rankBadge.grade} 级　{report.rankBadge.label}
+                        </span>
+                        <p>
+                          {report.meta.gripSideLabel}　运杆 {report.metrics.warmUpStrokes} 次
+                        </p>
+                      </div>
+                    </div>
+                    {dirty && <p>下方仍是上次结果。应用工具更改后请重新分析。</p>}
+                    {report.diagnostics.slice(0, 3).map((d, i) => {
+                      const metric = measures(report.metrics)[
+                        {
+                          'head-lift': 2,
+                          'elbow-drop': 1,
+                          'forearm-angle': 0,
+                          'cue-pitch': 7,
+                          'poke-stroke': 5,
+                          'rushed-backswing': 3,
+                        }[d.id] ?? 0
+                      ];
+                      const item = (
+                        <>
+                          <p className="reading">
+                            {metric.label} {metric.value}　目标 {metric.target}
+                          </p>
+                          <p>{d.impact}</p>
+                          <p className="practice">{d.drill}</p>
+                          <button
+                            disabled={!report.phases[d.targetPhase]}
+                            id={'btn-diag-jump-' + d.id}
+                            className="btn"
+                            onClick={() => jumpToIssue(d)}
+                          >
+                            ▷ 看这一帧
+                          </button>
+                        </>
+                      );
+                      return i ? (
+                        <details key={d.id}>
+                          <summary>{d.title}</summary>
+                          {item}
+                        </details>
+                      ) : (
+                        <article key={d.id}>
+                          <small className="eyebrow">
+                            {d.severity === 'good' ? '保持优势' : '优先改善'}
+                          </small>
+                          <h2>{d.title}</h2>
+                          {item}
+                        </article>
+                      );
+                    })}
+                    <details>
+                      <summary>全部指标与评分依据</summary>
+                      <RadarHexagon radar={report.radar} />
+                      {measures(report.metrics).map((m) => (
+                        <div className="metric-line" key={m.label}>
+                          <b>
+                            {m.label}　{m.value}
+                          </b>
+                          <small>
+                            {m.target}　{m.state}
+                          </small>
+                        </div>
+                      ))}
+                      <p>
+                        以上为侧拍估算，参考目标不同于评分曲线。总分按头部稳定 22%、锁肘
+                        20%、小臂垂直和发力各 16%、停顿和送杆各 13% 加权。
+                      </p>
+                    </details>
+                    <div className="actions">
+                      {personal ? (
+                        <>
+                          {canCompare && (
+                            <button
+                              className={active ? 'btn btn-primary' : 'btn'}
+                              onClick={() => setSheet('compare')}
+                            >
+                              查看对比
+                            </button>
+                          )}
+                          <button
+                            className={active ? 'btn' : 'btn btn-primary'}
+                            onClick={() => setAssessmentOpen(true)}
+                          >
+                            {active ? '制定新计划' : '制定训练计划'}
+                          </button>
+                          <button
+                            className="btn"
+                            disabled={saved && !failed}
+                            onClick={() => commit(withReport(log, entry))}
+                          >
+                            {saved && !failed ? '已保存' : '保存到本机'}
+                          </button>
+                        </>
+                      ) : (
+                        <button className="btn btn-primary" onClick={upload}>
+                          分析我的视频
+                        </button>
+                      )}
+                      <button className="btn" id="btn-export-png-inline" onClick={handleExportPng}>
+                        导出战报
+                      </button>
+                    </div>
+                  </section>
+                ) : (
+                  <p className="panel placeholder">
+                    {busy
+                      ? '正在分析，请稍候…'
+                      : errorMsg
+                        ? '请检查视频或重试'
+                        : personal
+                          ? '选好区间后开始分析'
+                          : '正在加载样本…'}
+                  </p>
+                ))}
+              {inspectorTab === 'plan' && (
+                <section className="panel result">
+                  {preview ? (
+                    <>
+                      <h2>四周训练预览</h2>
+                      <TrainingPlanPanel
+                        plan={preview.course}
+                        checkedDrills={{}}
+                        onOpenAssessment={() => setAssessmentOpen(true)}
+                        onExportPlanCard={() => exportCourse(preview.course, entry)}
+                      />
+                      <p>
+                        启动后在本机保存测评摘要、问卷和打卡记录。
+                        {active ? '原计划将归档，已完成的记录保留。' : ''}
+                      </p>
+                      <div className="actions">
+                        <button className="btn" onClick={() => setPreview(null)}>
+                          {active ? '保留原计划' : '取消'}
+                        </button>
+                        <button className="btn btn-primary" onClick={begin}>
+                          {active ? '归档并启用新计划' : '开始计划'}
+                        </button>
+                      </div>
+                    </>
+                  ) : !personal && trainingPlan ? (
+                    <>
+                      <h2>体验课表</h2>
+                      <p>示范仅供预览，不影响个人训练。</p>
+                      <button className="btn" onClick={upload}>
+                        上传练球视频
+                      </button>
+                      <TrainingPlanPanel
+                        plan={trainingPlan}
+                        checkedDrills={{}}
+                        onExportPlanCard={() => exportCourse(trainingPlan, report, true)}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      {today || <p>根据个人诊断、球种与练习频次制定四周计划。</p>}
+                      {entry && (
+                        <button
+                          className={active ? 'btn' : 'btn btn-primary'}
+                          onClick={() => setAssessmentOpen(true)}
+                        >
+                          {active ? '调整问卷并预览新计划' : '制定训练计划'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+
+              {inspectorTab === 'ai' && (
+                <AIAssistantPanel
+                  key={aiReportKey || 'no-report'}
+                  report={report}
+                  plan={
+                    personal
+                      ? preview?.course || (baseline?.id === entry?.id ? active?.course : null)
+                      : trainingPlan
+                  }
+                  clipTitle={personal ? '个人测评' : '体验样本'}
+                  reportKey={aiReportKey}
+                  settings={aiSettings}
+                  onSaveSettings={handleSaveAiSettings}
                 />
-              </section>
-            ) : (
-              <section className="panel coaching-panel">
-                <h2 className="section-heading">专属周期训练计划</h2>
-                <p className="empty-hint-text">
-                  先完成一次出杆分析，再点“定制训练计划”填写当前水平与练球频率，系统会生成精确到分钟的四周课表。
-                </p>
-                <div className="plan-cta-banner">
-                  <span className="plan-cta-text">约 30 秒完成问卷，生成你的专属球房课表</span>
-                  <button
-                    id="btn-empty-open-plan"
-                    type="button"
-                    className="btn btn-compact btn-primary"
-                    onClick={() => setAssessmentOpen(true)}
-                  >
-                    定制训练计划
-                  </button>
-                </div>
-              </section>
-            ))}
-
-          {inspectorTab === 'ai' && (
-            <AIAssistantPanel
-              key={aiReportKey || 'no-report'}
-              report={report}
-              plan={trainingPlan}
-              clipTitle={currentClipTitle}
-              reportKey={aiReportKey}
-              settings={aiSettings}
-              onSaveSettings={handleSaveAiSettings}
-            />
-          )}
-        </aside>
-      </main>
-
+              )}
+            </aside>
+          </main>
+        </>
+      )}
+      {sheet === 'training' && (
+        <Sheet title="今日训练" close={closeSheet}>
+          {storageAlert}
+          {today || '计划已结束，请重新测评。'}
+        </Sheet>
+      )}
+      {sheet === 'settings' && (
+        <Sheet title="AI 设置" close={closeSheet}>
+          {storageAlert}
+          <AIAssistantPanel settings={aiSettings} onSaveSettings={handleSaveAiSettings} />
+        </Sheet>
+      )}
+      {(sheet === 'history' || sheet === 'compare') && (
+        <Journal
+          {...journal}
+          warning={storageAlert}
+          close={closeSheet}
+          retest={retest}
+          current={sheet === 'compare' ? entry : null}
+          baseline={baseline?.id}
+        />
+      )}
       <CameraGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
       <WebcamRecorderModal
         open={webcamOpen}
         onClose={() => setWebcamOpen(false)}
         onClipRecorded={handleRecordedClip}
+        onUpload={upload}
       />
       <SkillAssessmentModal
+        key={String(assessmentOpen)}
         open={assessmentOpen}
         onClose={() => setAssessmentOpen(false)}
-        profile={playerProfile}
+        profile={preview?.profile || playerProfile}
         onSaveProfile={handleSaveProfile}
         hasUserVideo={!!userClip && activeSourceId === 'user'}
         currentClipTitle={currentClipTitle}
@@ -1167,11 +1327,7 @@ export default function App() {
           role="dialog"
           aria-modal="true"
         >
-          <div
-            className="modal-card"
-            style={{ maxWidth: '480px' }}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>微信 / 手机端长按图片即可保存到相册</h2>
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -1211,25 +1367,6 @@ export default function App() {
   );
 }
 
-function MetricTile({ label, value, refText, status = 'ok' }) {
-  const statusClass =
-    status === 'ok' ? 'status-ok' : status === 'warn' ? 'status-warn' : 'status-bad';
-  const dotText = status === 'ok' ? '达标' : status === 'warn' ? '偏离' : '预警';
-
-  return (
-    <div className="metric-cell">
-      <div className="metric-label">
-        <span>{label}</span>
-        <span className={statusClass} style={{ fontWeight: 600 }}>
-          {dotText}
-        </span>
-      </div>
-      <div className="metric-val">{value}</div>
-      <div className="metric-ref">{refText}</div>
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /*  Small inline icons (stroke = currentColor)                         */
 /* ------------------------------------------------------------------ */
@@ -1245,7 +1382,17 @@ function IconSparkle({ size = 15 }) {
 
 function IconUpload() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M12 16V4" />
       <path d="M7 9l5-5 5 5" />
       <path d="M4 20h16" />
@@ -1255,7 +1402,16 @@ function IconUpload() {
 
 function IconSun() {
   return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
       <circle cx="12" cy="12" r="4.2" />
       <path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" />
     </svg>
@@ -1264,7 +1420,17 @@ function IconSun() {
 
 function IconMoon() {
   return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z" />
     </svg>
   );
@@ -1282,7 +1448,17 @@ function IconMore() {
 
 function IconCamera() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <rect x="3" y="6.5" width="13" height="11" rx="2.5" />
       <path d="M16 10.5l5-3v9l-5-3z" />
     </svg>
@@ -1291,7 +1467,17 @@ function IconCamera() {
 
 function IconCompass() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <circle cx="12" cy="12" r="9" />
       <path d="M15.5 8.5l-2 5-5 2 2-5z" />
     </svg>
@@ -1300,7 +1486,17 @@ function IconCompass() {
 
 function IconDownload() {
   return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M12 4v11" />
       <path d="M7 10.5l5 5 5-5" />
       <path d="M4 20h16" />

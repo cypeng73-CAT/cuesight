@@ -1,3 +1,4 @@
+import {measures} from './trainingLog.js';
 /**
  * Renders a high-resolution 1080x1360 PNG diagnostic battle-card for sharing in billiard communities.
  */
@@ -175,14 +176,9 @@ export function buildStrokeReportDataUrl({ report, clipTitle = '侧面出杆测�
   // Core Metrics Grid (6 tiles, 3x2)
   const gridY = 644;
   const m = report.metrics;
-  const metricCards = [
-    { label: '触球小臂夹角', val: `${m.forearmAngleAtImpact}°`, ref: '标准 88°~92°' },
-    { label: '触球前大臂位移', val: `${Math.abs(m.preImpactElbowDropCm).toFixed(1)} cm`, ref: '标准 < 1.0 cm' },
-    { label: '击球期头部起伏', val: `${m.headBobCm.toFixed(1)} cm`, ref: '标准 < 0.8 cm' },
-    { label: '后摆顶点停顿', val: `${m.pauseDurationSec.toFixed(2)} s`, ref: '标准 0.18~0.45 s' },
-    { label: '出杆峰值速度', val: `${m.peakSpeedMS.toFixed(2)} m/s`, ref: `运杆 ${m.warmUpStrokes} 次` },
-    { label: '触球后送杆延伸', val: `${m.followThroughCm.toFixed(1)} cm`, ref: '标准 10~18 cm' },
-  ];
+  const metricCards = measures(m).slice(0,6).map(row=>({
+    label:row.label,val:row.value,ref:row.target+'  '+row.state,
+  }));
 
   const cardW = (W - 88 - 32) / 3;
   const cardH = 122;
@@ -208,7 +204,7 @@ export function buildStrokeReportDataUrl({ report, clipTitle = '侧面出杆测�
 
     ctx.fillStyle = '#6c7e90';
     ctx.font = '400 16px "Noto Sans SC", sans-serif';
-    ctx.fillText(mc.ref, x + 22, y + 106);
+    ctx.fillText(mc.ref, x + 22, y + 106, cardW - 36);
   });
 
   // Coaching Prescription Section
@@ -300,7 +296,7 @@ export function buildTrainingPlanDataUrl({ plan, report, clipTitle = '我的动�
 
   ctx.fillStyle = '#f0b440';
   ctx.font = '700 22px "Noto Sans SC", sans-serif';
-  ctx.fillText('教练会诊与痛点破案', 70, y + 40);
+  ctx.fillText('本次训练重点', 70, y + 40);
 
   ctx.fillStyle = '#c8d6e2';
   ctx.font = '400 18px "Noto Sans SC", sans-serif';

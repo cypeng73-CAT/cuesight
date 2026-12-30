@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Sheet } from './Journal';
 import MarkdownLite from './MarkdownLite';
 import {
   AI_PROVIDERS,
+  buildAiEndpoint,
   AI_QUICK_PROMPTS,
   AI_SYSTEM_PROMPT,
   buildCoachContext,
@@ -29,11 +31,12 @@ function formatStamp(ts) {
 function SparkleIcon({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 3l1.9 5.4L19.3 10l-5.4 1.6L12 17l-1.9-5.4L4.7 10l5.4-1.6L12 3z" fill="currentColor" />
       <path
-        d="M12 3l1.9 5.4L19.3 10l-5.4 1.6L12 17l-1.9-5.4L4.7 10l5.4-1.6L12 3z"
+        d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"
         fill="currentColor"
+        opacity="0.75"
       />
-      <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z" fill="currentColor" opacity="0.75" />
     </svg>
   );
 }
@@ -57,10 +60,28 @@ export default function AIAssistantPanel({
   const [savedInit] = useState(() => {
     const saved = loadAiReport();
     if (saved && reportKey && saved.key === reportKey) return saved;
-    if (saved) saveAiReport(null);
+
     return null;
   });
 
+  const [review, setReview] = useState(null);
+  const [includePlan, setIncludePlan] = useState(false);
+  const safe = (t, key) => (key?.trim() && t ? String(t).replaceAll(key.trim(), '[已隐藏]') : t);
+  const promptFor = (q, include) =>
+    buildCoachUserPrompt({
+      context: buildCoachContext({ report, plan: include ? plan : null }),
+      question: q,
+    });
+  const reviewRequest = (q) => {
+    try {
+      const url = new URL(buildAiEndpoint(settings));
+      if (!['https:', 'http:'].includes(url.protocol)) throw Error();
+      setIncludePlan(false);
+      setReview({ host: url.host, q });
+    } catch {
+      setAiError('请检查服务商地址。');
+    }
+  };
   const [question, setQuestion] = useState('');
   const [activeQuick, setActiveQuick] = useState('report');
   const [answer, setAnswer] = useState(savedInit?.text || '');
@@ -77,12 +98,15 @@ export default function AIAssistantPanel({
   useEffect(() => {
     return () => {
       if (abortRef.current) abortRef.current.abort();
+      abortRef.current = null;
     };
   }, []);
 
   const selectProvider = (p) => {
     setDraft((prev) => ({
       ...prev,
+      apiKey: prev.providerId === p.id ? prev.apiKey : '',
+      remember: prev.providerId === p.id && prev.remember,
       providerId: p.id,
       providerName: p.name,
       apiStyle: p.apiStyle,
@@ -98,13 +122,24 @@ export default function AIAssistantPanel({
       setFormMsg({ type: 'err', text: '请先完整填写接口地址、模型名称与 API Key。' });
       return;
     }
+    let host;
+    try {
+      host = new URL(buildAiEndpoint(normalized)).host;
+    } catch {
+      setFormMsg({ type: 'err', text: '请检查接口地址。' });
+      return;
+    }
+    if (!confirm('使用当前密钥向 ' + host + ' 发送连接测试？测试不包含测评数据。')) return;
     setTesting(true);
     setFormMsg(null);
     try {
       await testAiConnection(normalized);
       setFormMsg({ type: 'ok', text: '连接成功，模型响应正常，可以保存启用。' });
     } catch (err) {
-      setFormMsg({ type: 'err', text: err?.message || '连接失败，请检查配置。' });
+      setFormMsg({
+        type: 'err',
+        text: safe(err?.message || '连接失败，请检查配置。', normalized.apiKey),
+      });
     } finally {
       setTesting(false);
     }
@@ -130,10 +165,14 @@ export default function AIAssistantPanel({
   };
 
   const handleClearKey = () => {
-    const cleared = { ...normalizeAiSettings(settings), ...normalizeAiSettings(draft), apiKey: '' };
-    onSaveSettings(cleared);
-    setDraft((prev) => ({ ...prev, apiKey: '' }));
-    setFormMsg({ type: 'ok', text: '已清除本机保存的密钥。' });
+    const cleared = { ...normalizeAiSettings(draft), apiKey: '', remember: false };
+    const success = onSaveSettings(cleared);
+    setDraft(cleared);
+    setFormMsg(
+      success
+        ? { type: 'ok', text: '已清除本机保存的密钥。' }
+        : { type: 'err', text: '未能更新存储，请检查浏览器权限。' }
+    );
     setEditing(true);
   };
 
@@ -165,8 +204,12 @@ export default function AIAssistantPanel({
     setMeta(null);
     setCopied(false);
 
-    const context = buildCoachContext({ report, plan, clipTitle });
-    const userPrompt = buildCoachUserPrompt({ context, question: q });
+    const userPrompt = promptFor(q, includePlan);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 90000);
     let acc = '';
 
     try {
@@ -177,25 +220,28 @@ export default function AIAssistantPanel({
         signal: controller.signal,
         onDelta: (delta) => {
           acc += delta;
-          setAnswer(acc);
+          setAnswer(safe(acc, settings.apiKey));
         },
       });
+      if (controller.signal.aborted) return;
       const record = {
         key: reportKey,
-        text: full,
+        text: safe(full, settings.apiKey),
         model: settings.model,
         providerName: settings.providerName || 'AI',
         createdAt: Date.now(),
       };
-      setAnswer(full);
+      setAnswer(record.text);
       setMeta(record);
       saveAiReport(record);
     } catch (err) {
-      if (err?.name === 'AbortError') {
-        if (acc.trim()) {
+      if (timedOut) {
+        setAiError('服务商响应超时。请重试或检查配置。');
+      } else if (err?.name === 'AbortError') {
+        if (acc.trim() && abortRef.current === controller) {
           const record = {
             key: reportKey,
-            text: acc,
+            text: safe(acc, settings.apiKey),
             model: settings.model,
             providerName: settings.providerName || 'AI',
             createdAt: Date.now(),
@@ -207,12 +253,13 @@ export default function AIAssistantPanel({
           setAiError('已停止生成。');
         }
       } else {
-        setAiError(err?.message || '生成失败，请稍后重试。');
+        setAiError(safe(err?.message || '生成失败，请稍后重试。', settings.apiKey));
         if (acc.trim()) {
-          setAnswer(acc);
+          setAnswer(safe(acc, settings.apiKey));
         }
       }
     } finally {
+      clearTimeout(timeout);
       setStreaming(false);
     }
   };
@@ -220,7 +267,7 @@ export default function AIAssistantPanel({
   const handleQuick = (p) => {
     setActiveQuick(p.id);
     setQuestion(p.question);
-    runGenerate(p.question);
+    reviewRequest(p.question);
   };
 
   const handleCopy = async () => {
@@ -377,7 +424,10 @@ export default function AIAssistantPanel({
           </label>
 
           {formMsg && (
-            <div className={`ai-form-msg ${formMsg.type}`} role={formMsg.type === 'err' ? 'alert' : 'status'}>
+            <div
+              className={`ai-form-msg ${formMsg.type}`}
+              role={formMsg.type === 'err' ? 'alert' : 'status'}
+            >
               {formMsg.text}
             </div>
           )}
@@ -408,7 +458,8 @@ export default function AIAssistantPanel({
           </div>
 
           <p className="ai-note">
-            密钥只保存在你本机浏览器中，请求由浏览器直接发往服务商，不经过 CueSight 任何服务器。公共电脑请勿勾选“记住密钥”。
+            密钥只保存在你本机浏览器中，请求由浏览器直接发往服务商，不经过 CueSight
+            任何服务器。公共电脑请勿勾选“记住密钥”。
           </p>
         </form>
       ) : (
@@ -418,7 +469,12 @@ export default function AIAssistantPanel({
               当前模型：<strong>{settings.providerName}</strong> ·{' '}
               <span className="tabular">{settings.model}</span>
             </span>
-            <button id="btn-ai-edit" type="button" className="btn btn-compact btn-ghost" onClick={handleOpenEdit}>
+            <button
+              id="btn-ai-edit"
+              type="button"
+              className="btn btn-compact btn-ghost"
+              onClick={handleOpenEdit}
+            >
               更换密钥 / 模型
             </button>
           </div>
@@ -426,7 +482,9 @@ export default function AIAssistantPanel({
           {!report ? (
             <div className="ai-empty-hint">
               <strong>还没有可分析的数据</strong>
-              <span>请先在左侧选择体验样本，或上传一段侧面出杆视频；完成分析后回到这里即可生成 AI 复盘报告。</span>
+              <span>
+                请先在左侧选择体验样本，或上传一段侧面出杆视频；完成分析后回到这里即可生成 AI 复盘报告。
+              </span>
             </div>
           ) : (
             <>
@@ -456,13 +514,52 @@ export default function AIAssistantPanel({
                 placeholder="也可以直接向助教提问，例如：我的后摆停顿够不够？应该如何练习？（留空则生成完整体检报告）"
               />
 
+              {review && (
+                <Sheet title="确认发送给 AI 服务商" close={() => setReview(null)}>
+                  <h3>{review.host}</h3>
+                  <p>发送本次诊断数据和问题，不含视频、图像或文件名。服务商可能按用量收费。</p>
+                  {plan && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={includePlan}
+                        onChange={(e) => setIncludePlan(e.target.checked)}
+                      />{' '}
+                      附加本次课表及训练偏好
+                    </label>
+                  )}
+                  <details>
+                    <summary>查看请求内容</summary>
+                    <pre>
+                      {AI_SYSTEM_PROMPT}
+                      {'\n'}
+                      {promptFor(review.q, includePlan)}
+                    </pre>
+                  </details>
+                  <div className="actions">
+                    <button className="btn" onClick={() => setReview(null)}>
+                      取消
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      disabled={streaming}
+                      onClick={() => {
+                        setReview(null);
+                        runGenerate(review.q);
+                      }}
+                    >
+                      确认发送
+                    </button>
+                  </div>
+                </Sheet>
+              )}
               <div className="ai-actions">
                 <button
                   id="btn-ai-generate"
                   type="button"
                   className="btn btn-primary"
                   disabled={streaming}
-                  onClick={() => runGenerate()}
+                  onClick={() => reviewRequest(question)}
                 >
                   {streaming ? 'AI 正在分析…' : answer ? '重新生成' : '生成 AI 复盘报告'}
                 </button>
@@ -471,7 +568,7 @@ export default function AIAssistantPanel({
                     停止
                   </button>
                 )}
-                <span className="ai-actions-hint">仅发送本次实测数据，不上传视频画面</span>
+                <span className="ai-actions-hint">发送前可预览内容</span>
               </div>
             </>
           )}
@@ -498,7 +595,12 @@ export default function AIAssistantPanel({
                     : 'AI 复盘报告'}
                 </span>
                 <div className="ai-result-actions">
-                  <button id="btn-ai-copy" type="button" className="btn btn-compact" onClick={handleCopy}>
+                  <button
+                    id="btn-ai-copy"
+                    type="button"
+                    className="btn btn-compact"
+                    onClick={handleCopy}
+                  >
                     {copied ? '已复制' : '复制文本'}
                   </button>
                   <button

@@ -23,9 +23,7 @@ export function SkillAssessmentModal({
   const togglePain = (painId) => {
     setDraft((prev) => {
       const exists = prev.painPoints.includes(painId);
-      let next = exists
-        ? prev.painPoints.filter((id) => id !== painId)
-        : [...prev.painPoints, painId];
+      let next = exists ? prev.painPoints.filter((id) => id !== painId) : [...prev.painPoints, painId];
       if (next.length === 0) next = [painId];
       if (next.length > 3) next = next.slice(next.length - 3);
       return { ...prev, painPoints: next };
@@ -48,7 +46,7 @@ export function SkillAssessmentModal({
         aria-modal="true"
       >
         <div className="modal-header">
-          <h2>定制专属台球训练计划（视频诊断 × 当前水平）</h2>
+          <h2>制定训练计划</h2>
           <button id="btn-close-assessment" type="button" className="btn btn-compact" onClick={onClose}>
             关闭
           </button>
@@ -65,7 +63,7 @@ export function SkillAssessmentModal({
               <span className="assess-video-status">
                 {hasUserVideo
                   ? `已加载你的视频：${currentClipTitle}`
-                  : `当前使用示范样本（${currentClipTitle}），建议上传你自己的侧面视频获得精准病灶归因`}
+                  : `当前使用示范样本（${currentClipTitle}），建议上传你自己的侧面视频查看个人诊断`}
               </span>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <button
@@ -181,7 +179,7 @@ export function SkillAssessmentModal({
               系统将融合视频实测短板与你的阶段目标，生成精确到分钟的专属课表
             </span>
             <button id="btn-generate-plan" type="submit" className="btn btn-primary">
-              生成我的专属训练计划
+              预览四周计划
             </button>
           </div>
         </form>
@@ -218,28 +216,32 @@ export function TrainingPlanPanel({
           </div>
         </div>
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-          <button
-            id="btn-edit-assessment"
-            type="button"
-            className="btn btn-compact"
-            onClick={onOpenAssessment}
-          >
-            调整水平问卷
-          </button>
-          <button
-            id="btn-export-plan-png"
-            type="button"
-            className="btn btn-compact btn-brass"
-            onClick={onExportPlanCard}
-          >
-            保存课表长图
-          </button>
+          {onOpenAssessment && (
+            <button
+              id="btn-edit-assessment"
+              type="button"
+              className="btn btn-compact"
+              onClick={onOpenAssessment}
+            >
+              修改问卷
+            </button>
+          )}
+          {onExportPlanCard && (
+            <button
+              id="btn-export-plan-png"
+              type="button"
+              className="btn btn-compact btn-brass"
+              onClick={onExportPlanCard}
+            >
+              保存课表长图
+            </button>
+          )}
         </div>
       </div>
 
       {/* Coach Root-Cause Insights (Fusing Video + User Pain Points) */}
       <div className="plan-diagnosis-card">
-        <div className="plan-subhead">教练综合会诊与痛点破案</div>
+        <div className="plan-subhead">本次训练重点</div>
         <p className="plan-calib-text">{plan.calibrationNote}</p>
         <ul className="plan-insights-list">
           {plan.rootCauseInsights.map((item, idx) => (
@@ -251,10 +253,8 @@ export function TrainingPlanPanel({
       {/* Timed Single-Session Practice Curriculum with Checkboxes */}
       <div className="plan-blocks-section">
         <div className="plan-subhead" style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <span>单次球房训练课表（{plan.profileSummary.minutesPerSession} 分钟 · 可勾选打卡）</span>
-          <span style={{ fontSize: '0.73rem', fontWeight: 500, color: 'var(--text-muted)' }}>
-            点击条目记录今日完成进度
-          </span>
+          <span>单次练习　{plan.profileSummary.minutesPerSession} 分钟</span>
+          {onToggleDrillCheck && <small>勾选记录今日进度</small>}
         </div>
 
         <div className="diag-list">
@@ -264,16 +264,19 @@ export function TrainingPlanPanel({
               <div
                 key={idx}
                 className={`drill-block-card ${checked ? 'drill-checked' : ''}`}
-                onClick={() => onToggleDrillCheck(idx)}
+                onClick={onToggleDrillCheck ? () => onToggleDrillCheck(idx) : undefined}
+                style={{ cursor: onToggleDrillCheck ? 'pointer' : 'default' }}
               >
                 <div className="drill-block-top">
                   <label className="drill-check-label" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      id={`chk-drill-${idx}`}
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => onToggleDrillCheck(idx)}
-                    />
+                    {onToggleDrillCheck && (
+                      <input
+                        id={`chk-drill-${idx}`}
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => onToggleDrillCheck(idx)}
+                      />
+                    )}
                     <span className="drill-phase-tag">{blk.phase}</span>
                   </label>
                   <span className="tabular drill-min-badge">{blk.durationMin} 分钟</span>
@@ -332,10 +335,15 @@ export function TrainingPlanPanel({
         {showScoringRule && (
           <div className="scoring-rule-body">
             <p>
-              1. <strong>比例尺归一化（消除拍摄远近与身高差异）</strong>：系统先测算画面中你自己的小臂像素长度（折算成人标准小臂约 26 cm），所有抬头、掉肘、送杆位移均按个人骨骼比例尺换算为真实厘米数。
+              1. <strong>比例尺归一化（减小拍摄远近与身高差异的影响）</strong>
+              ：系统先测算画面中你自己的小臂像素长度（折算成人标准小臂约 26
+              cm），抬头、掉肘和送杆位移按比例估算，受机位和姿态识别影响。
             </p>
             <p>
-              2. <strong>六维生物力学基准（Dr. Dave 出杆规范 & WPBSA 教练体系）</strong>：趴姿稳定占 22%（头部起伏 &lt; 0.55cm 满分）、触球前锁肘占 20%（仅扣触球前提前掉肘，送杆顺势下沉不扣分）、触球小臂垂直度占 16%（90°±1.5° 满分）、发力穿透力占 16%（监测触球前是否提前减速点球）、后摆停顿节奏占 13%（0.18~0.45s 静止）、送杆延伸占 13%（10~18cm 平直送出且无挑杆）。
+              2. <strong>六维参考目标与计分权重</strong>：趴姿稳定占 22%（头部起伏 &lt; 0.55cm
+              满分）、触球前锁肘占 20%（仅扣触球前提前掉肘，送杆顺势下沉不扣分）、触球小臂垂直度占
+              16%（90°±1.5° 满分）、发力穿透力占 16%（监测触球前是否提前减速点球）、后摆停顿节奏占
+              13%（建议 0.18~0.45s）、送杆延伸占 13%（10~18cm 平直送出且无挑杆）。
             </p>
           </div>
         )}

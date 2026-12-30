@@ -42,10 +42,27 @@ export function CameraGuideModal({ open, onClose }) {
           <line x1="154" y1="99" x2="366" y2="104" stroke="#38bde4" strokeWidth="2.5" />
 
           {/* Phone on tripod looking perpendicular at side */}
-          <rect x="38" y="72" width="22" height="38" rx="4" fill="#1d2833" stroke="#38bde4" strokeWidth="2" />
+          <rect
+            x="38"
+            y="72"
+            width="22"
+            height="38"
+            rx="4"
+            fill="#1d2833"
+            stroke="#38bde4"
+            strokeWidth="2"
+          />
           <line x1="49" y1="110" x2="36" y2="176" stroke="#5f7387" strokeWidth="2" />
           <line x1="49" y1="110" x2="62" y2="176" stroke="#5f7387" strokeWidth="2" />
-          <line x1="64" y1="91" x2="172" y2="91" stroke="rgba(56, 189, 228, 0.55)" strokeDasharray="4 4" strokeWidth="1.5" />
+          <line
+            x1="64"
+            y1="91"
+            x2="172"
+            y2="91"
+            stroke="rgba(56, 189, 228, 0.55)"
+            strokeDasharray="4 4"
+            strokeWidth="1.5"
+          />
 
           <text x="26" y="56" fill="var(--diagram-cyan-text)" fontSize="12" fontWeight="600">
             手机侧方正对持杆手 (距人 1.5~2.2m)
@@ -58,11 +75,15 @@ export function CameraGuideModal({ open, onClose }) {
         <div className="guide-points">
           <div className="guide-box">
             <strong>1. 正侧面 90° 平行球杆</strong>
-            <span>手机放在持杆手一侧（右手球员放右侧），镜头与球杆轴线严格垂直，避免斜拍造成小臂角度透视失真。</span>
+            <span>
+              手机放在持杆手一侧（右手球员放右侧），镜头与球杆轴线严格垂直，避免斜拍造成小臂角度透视失真。
+            </span>
           </div>
           <div className="guide-box">
             <strong>2. 镜头高度与肩膀/球台齐平</strong>
-            <span>三脚架高度约 85~105 cm（与趴下后的肘部同高），能最准确抓出“提前掉大臂”和“抬头起身”。</span>
+            <span>
+              三脚架高度约 85~105 cm（与趴下后的肘部同高），能最准确抓出“提前掉大臂”和“抬头起身”。
+            </span>
           </div>
           <div className="guide-box">
             <strong>3. 开启 60fps 或 120fps 慢动作</strong>
@@ -70,7 +91,9 @@ export function CameraGuideModal({ open, onClose }) {
           </div>
           <div className="guide-box">
             <strong>4. 球房多人干扰一键锁定</strong>
-            <span>若背景有隔壁球桌走动人员，点击播放器上方“点击锁定击球者”点选自己即可排除路人干扰。</span>
+            <span>
+              若背景有隔壁球桌走动人员，点击播放器上方“点击锁定击球者”点选自己即可排除路人干扰。
+            </span>
           </div>
         </div>
       </div>
@@ -78,9 +101,10 @@ export function CameraGuideModal({ open, onClose }) {
   );
 }
 
-export function WebcamRecorderModal({ open, onClose, onClipRecorded }) {
+export function WebcamRecorderModal({ open, onClose, onClipRecorded, onUpload }) {
   const previewRef = useRef(null);
   const recorderRef = useRef(null);
+  const timerRef = useRef(null);
   const streamRef = useRef(null);
   const [status, setStatus] = useState('idle'); // idle | recording | error
   const [errMsg, setErrMsg] = useState('');
@@ -108,12 +132,16 @@ export function WebcamRecorderModal({ open, onClose, onClipRecorded }) {
         }
       } catch {
         setStatus('error');
-        setErrMsg('当前环境未授予摄像头权限或无可用摄像头，您可以直接上传本地手机录制的练球视频或体验内置测试样本。');
+        setErrMsg(
+          '当前环境未授予摄像头权限或无可用摄像头，您可以直接上传本地手机录制的练球视频或体验内置测试样本。'
+        );
       }
     })();
 
     return () => {
       cancelled = true;
+      clearInterval(timerRef.current);
+      if (recorderRef.current) recorderRef.current.onstop = null;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -128,10 +156,17 @@ export function WebcamRecorderModal({ open, onClose, onClipRecorded }) {
     if (!stream) return;
 
     const chunks = [];
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
-    const rec = new MediaRecorder(stream, { mimeType });
+    let rec;
+    try {
+      const mimeType = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find((t) =>
+        MediaRecorder.isTypeSupported(t)
+      );
+      rec = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+    } catch {
+      setStatus('error');
+      setErrMsg('此浏览器不支持录制，请改用系统相机拍摄后上传。');
+      return;
+    }
     recorderRef.current = rec;
 
     rec.ondataavailable = (e) => {
@@ -139,7 +174,7 @@ export function WebcamRecorderModal({ open, onClose, onClipRecorded }) {
     };
 
     rec.onstop = () => {
-      const blob = new Blob(chunks, { type: mimeType });
+      const blob = new Blob(chunks, { type: rec.mimeType });
       const url = URL.createObjectURL(blob);
       onClipRecorded(url, '摄像头实时录制片段');
       onClose();
@@ -147,17 +182,23 @@ export function WebcamRecorderModal({ open, onClose, onClipRecorded }) {
 
     setStatus('recording');
     setSecondsLeft(5);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setStatus('error');
+      setErrMsg('无法开始录制，请选择本地视频。');
+      return;
+    }
 
     let remain = 5;
-    const timer = setInterval(() => {
+    const timer = (timerRef.current = setInterval(() => {
       remain -= 1;
       setSecondsLeft(remain);
       if (remain <= 0) {
         clearInterval(timer);
         if (rec.state === 'recording') rec.stop();
       }
-    }, 1000);
+    }, 1000));
   };
 
   return (
@@ -171,7 +212,18 @@ export function WebcamRecorderModal({ open, onClose, onClipRecorded }) {
         </div>
 
         {status === 'error' ? (
-          <div className="error-banner">{errMsg}</div>
+          <>
+            <div className="error-banner">{errMsg}</div>
+            <button
+              className="btn"
+              onClick={() => {
+                onClose();
+                onUpload();
+              }}
+            >
+              选择本地视频
+            </button>
+          </>
         ) : (
           <>
             <div

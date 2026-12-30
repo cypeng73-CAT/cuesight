@@ -22,7 +22,7 @@ export const SKILL_LEVELS = [
     id: 'L2',
     label: 'L2 娱乐入门级',
     desc: '近台能进、中远台不稳，偶能连进 2~3 颗，走位靠随缘',
-    sessionFocus: '消除抬头掉肘顽疾，掌握定杆与基础高低杆',
+    sessionFocus: '改善抬头和掉肘，掌握定杆与基础高低杆',
     passMultiplier: 0.72,
   },
   {
@@ -83,18 +83,18 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
   const m = report.metrics;
   const totalMin = sched.minutesPerSession;
 
-  // 1. Cross-reference Player's Pain Points with Measured Video Biomechanics ("痛点破案归因")
+  // 1. Cross-reference Player's Pain Points with Measured Video Biomechanics ("分析归因")
   const rootCauseInsights = [];
 
   for (const pain of selectedPains) {
     if (pain.id === 'weak_draw') {
       if (Math.abs(m.preImpactElbowDropCm) > 1.35 || m.cuePitchDriftDeg > 1.8) {
         rootCauseInsights.push(
-          `【低杆/定杆痛点破案】你反馈“低杆拉不回来、定杆往前跑”，视频实测找到了直接病因：触球前大臂下沉了 ${Math.abs(m.preImpactElbowDropCm).toFixed(1)} cm（球杆仰角变化 ${m.cuePitchDriftDeg > 0 ? '+' : ''}${m.cuePitchDriftDeg}°），导致瞄准时的低杆打点在撞球瞬间上移成了中杆。`
+          `【低杆/定杆分析】你反馈“低杆拉不回来、定杆往前跑”，这次测得触球前大臂位移 ${Math.abs(m.preImpactElbowDropCm).toFixed(1)} cm（球杆仰角变化 ${m.cuePitchDriftDeg > 0 ? '+' : ''}${m.cuePitchDriftDeg}°），可能影响皮头打点。`
         );
       } else if (m.velAtImpactRatio < 82 || m.followThroughCm < 8.0) {
         rootCauseInsights.push(
-          `【低杆/定杆痛点破案】你的锁肘不错，但触球瞬间速度保持率仅 ${m.velAtImpactRatio}%、送杆仅 ${m.followThroughCm} cm（典型触球前减速“点球”），皮头与母球作用时间过短，旋转吃不进去。`
+          `【低杆/定杆分析】你的锁肘不错，但触球瞬间速度保持率仅 ${m.velAtImpactRatio}%、送杆仅 ${m.followThroughCm} cm（典型触球前减速“点球”），皮头与母球作用时间过短，旋转吃不进去。`
         );
       } else {
         rootCauseInsights.push(
@@ -104,7 +104,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
     } else if (pain.id === 'power_collapse') {
       if (m.pauseDurationSec < 0.14 || m.headBobCm > 1.3) {
         rootCauseInsights.push(
-          `【大力变形痛点破案】你一发力就失准，视频显示后摆停顿仅 ${m.pauseDurationSec} s、击球期头部起伏 ${m.headBobCm} cm——拉杆未停稳就靠肩膀猛拽，身体上抬直接拉偏了出杆直线。`
+          `【大力变形分析】你一发力就失准，视频显示后摆停顿仅 ${m.pauseDurationSec} s、击球期头部起伏 ${m.headBobCm} cm——拉杆未停稳就靠肩膀猛拽，身体上抬直接拉偏了出杆直线。`
         );
       } else {
         rootCauseInsights.push(
@@ -114,11 +114,11 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
     } else if (pain.id === 'long_miss') {
       if (m.headBobCm > 1.2) {
         rootCauseInsights.push(
-          `【远台偏杆痛点破案】远台容错角不足 0.5°，而视频测出你在击球瞬间头部起伏达 ${m.headBobCm} cm——提前抬头看球牵动肩部微倾，是远台莫名偏杆的头号元凶。`
+          `【远台偏杆分析】击球时头部起伏约 ${m.headBobCm} cm。回看触球帧，检查是否提前抬头或带动肩膀。`
         );
       } else if (Math.abs(m.forearmDeviationDeg) > 5.0) {
         rootCauseInsights.push(
-          `【远台偏杆痛点破案】触球瞬间小臂夹角为 ${m.forearmAngleAtImpact}°（偏离垂直线 ${m.forearmDeviationDeg > 0 ? '+' : ''}${m.forearmDeviationDeg}°），握距偏差使皮头在接触母球时未处于最平直轨道。`
+          `【远台偏杆分析】触球瞬间小臂夹角为 ${m.forearmAngleAtImpact}°（偏离垂直线 ${m.forearmDeviationDeg > 0 ? '+' : ''}${m.forearmDeviationDeg}°），握距偏差使皮头在接触母球时未处于最平直轨道。`
         );
       } else {
         rootCauseInsights.push(
@@ -135,7 +135,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
       );
     } else if (pain.id === 'inconsistent') {
       rootCauseInsights.push(
-        `【状态起伏破案】状态时好时坏的核心原因往往是“运杆与后停顿节奏不固定”。当前测得运杆 ${m.warmUpStrokes} 次、后摆停顿 ${m.pauseDurationSec} s，需通过固化“固定运杆次数 + 0.3s 顶点停顿”把动作变成自动化程序。`
+        `【节奏稳定性】状态时好时坏的核心原因往往是“运杆与后停顿节奏不固定”。当前测得运杆 ${m.warmUpStrokes} 次、后摆停顿 ${m.pauseDurationSec} s，需通过固化“固定运杆次数 + 0.3s 顶点停顿”把动作变成自动化程序。`
       );
     }
   }
@@ -143,7 +143,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
   // Level vs Biomechanics Gap Check (认知与动作匹配度评估)
   let calibrationNote = '';
   if ((level.id === 'L3' || level.id === 'L4') && report.overallScore < 72) {
-    calibrationNote = `你在${game.short}已有不错的实战经验（${level.label}），但视频暴露了明显的基本功代偿漏点（综合 ${report.overallScore} 分）。这正是限制你突破更高清台率的“隐形天花板”，前两周务必降速重塑定帧动作。`;
+    calibrationNote = `你在${game.short}已有不错的实战经验（${level.label}），本次动作评分为 ${report.overallScore} 分。前两周建议放慢节奏，先练习触球后的定格。`;
   } else if ((level.id === 'L1' || level.id === 'L2') && report.overallScore >= 84) {
     calibrationNote = `你的出杆动作框架非常干净（综合 ${report.overallScore} 分），远超同阶段${level.label}球友！你目前欠缺的不是发力姿势，而是瞄准点感与母球分离角经验，训练重心可直接向实战球形倾斜。`;
   } else {
@@ -158,7 +158,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
   const min1 = Math.round(totalMin * 0.25);
   if (m.headBobCm > 1.35) {
     sessionBlocks.push({
-      phase: '第一阶段 · 病灶定型热身',
+      phase: '第一阶段 · 动作定型热身',
       durationMin: min1,
       title: '下巴贴杆“盲听进袋”定帧热身',
       setup: '将目标球放在中袋或底袋袋口前 1 颗球位置，母球摆在开球线形成半台直球。',
@@ -168,7 +168,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
     });
   } else if (Math.abs(m.preImpactElbowDropCm) > 1.45) {
     sessionBlocks.push({
-      phase: '第一阶段 · 病灶定型热身',
+      phase: '第一阶段 · 动作定型热身',
       durationMin: min1,
       title: '空瓶口锁肘水平直刺 + 近台定杆',
       setup: '先将矿泉水瓶平放球台练空杆 3 分钟，随后摆中近台（相距 3 颗球宽）直球。',
@@ -319,7 +319,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
   const fourWeekRoadmap = [
     {
       week: '第 1 周',
-      theme: '病灶剥离与空杆/近台定帧',
+      theme: '空杆练习与近台定格',
       goal:
         report.diagnostics[0]?.severity !== 'good'
           ? `集中纠正头号扣分项【${report.diagnostics[0].title.split('（')[0]}】，先不管远台进球率，只考核动作定格达标率。`
@@ -342,7 +342,7 @@ export function generateTrainingPlan(report, profile = DEFAULT_PLAYER_PROFILE) {
       week: '第 4 周',
       theme: `${game.short}抗压通关与视频复测对比`,
       goal: '在计分对抗或连续清台考核压力下检验动作不变形能力，复拍视频对比首周数据。',
-      checkpoint: `上传新侧面视频复测：目标综合评分从 ${report.overallScore} 分提升至 ${Math.min(96, report.overallScore + 12)} 分以上！`,
+      checkpoint: `上传新侧面视频复测：对照起始评分 ${report.overallScore} 分，争取稳定在 ${Math.max(report.overallScore, Math.min(96, report.overallScore + 12))} 分以上。`,
     },
   ];
 
